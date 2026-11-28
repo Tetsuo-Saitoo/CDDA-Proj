@@ -10,10 +10,12 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
 
 #include "avatar.h"
 #include "debug.h"
@@ -36,6 +38,7 @@
 #include <process.h>
 #include "platform_win.h"
 #else
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/file.h>
@@ -87,6 +90,13 @@ bool game_wanted = false;     // start_impl set up the next game; the game threa
 bool game_on = false;         // a game is wanted or the game thread is in one (boot to end_game)
 bool thread_exit = false;     // unload(): tear down and end the thread
 bool thread_made = false;     // client side: the game thread was started (its first game's folders are kept)
+bool deleting = false;        // a delete_save runs (start_delete_save's thread or the caller's); no start meanwhile
+
+// start_delete_save's thread (a big world takes seconds to delete) and its result, until taken.
+std::mutex delete_mutex;
+std::thread delete_thread;
+std::optional<std::string> delete_result;
+std::atomic<bool> delete_cancel{ false };   // unload(): the delete stops at its next entry
 // How long a start waits for the last game to finish closing (ended or failed on its own) before refusing.
 constexpr std::chrono::seconds closing_limit{ 10 };
 
@@ -717,6 +727,9 @@ std::string start_impl( const std::string &data_dir, const std::string &user_dir
         if( thread_exit ) {
             return "unloading";
         }
+        if( deleting ) {
+            return "a save is being deleted";
+        }
     }
     std::string why;
     const std::string data = checked_dir( data_dir, false, why );
@@ -842,6 +855,22 @@ std::string start_impl( const std::string &data_dir, const std::string &user_dir
     return "";
 }
 
+// A game thread still running after unload runs this library's code: keep the library mapped until the process
+// ends (Godot unloads it next). Only takes another reference to the library already loaded, never loads one.
+void keep_library_loaded()
+{
+#if defined(_WIN32)
+    HMODULE self = nullptr;
+    GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                        reinterpret_cast<LPCWSTR>( &keep_library_loaded ), &self );
+#else
+    Dl_info info{};
+    if( dladdr( reinterpret_cast<void *>( &keep_library_loaded ), &info ) != 0 && info.dli_fname != nullptr ) {
+        dlopen( info.dli_fname, RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE );
+    }
+#endif
+}
+
 } // namespace
 
 void stop()
@@ -861,13 +890,24 @@ void unload()
         thread_exit = true;
     }
     game_cv.notify_all();
+    delete_cancel.store( true );
+    std::thread deleter;
+    {
+        std::lock_guard<std::mutex> lk( delete_mutex );
+        deleter = std::move( delete_thread );
+    }
+    if( deleter.joinable() ) {
+        deleter.join();   // outside the lock: the delete takes it to leave its result
+    }
     // A thread stuck in an abandoned boot: wait only so long, then leave it to the process's exit (its own
     // teardown can't run then).
     const bool abandoned = boot_abandoned.load();
 #if defined(_WIN32)
     if( sim_thread != nullptr ) {
         const DWORD ms = abandoned ? static_cast<DWORD>( abandoned_join_limit.count() * 1000 ) : INFINITE;
-        WaitForSingleObject( sim_thread, ms );
+        if( WaitForSingleObject( sim_thread, ms ) != WAIT_OBJECT_0 ) {
+            keep_library_loaded();
+        }
         CloseHandle( sim_thread );
         sim_thread = nullptr;
     }
@@ -880,9 +920,11 @@ void unload()
             until.tv_sec += abandoned_join_limit.count();
             if( pthread_timedjoin_np( sim_thread, nullptr, &until ) != 0 ) {
                 pthread_detach( sim_thread );
+                keep_library_loaded();
             }
 #else
             pthread_detach( sim_thread );
+            keep_library_loaded();
 #endif
         } else {
             pthread_join( sim_thread, nullptr );
@@ -975,7 +1017,7 @@ bool remove_tree( const fs::path &p, size_t &budget, int depth )
             ok = remove_tree( q, budget, depth + 1 ) && ok;
         }
     }
-    if( budget == 0 ) {
+    if( budget == 0 || delete_cancel.load() ) {
         return false;
     }
     budget--;
@@ -999,17 +1041,32 @@ struct lock_guard_os {
         release_lock( l );
     }
 };
-} // namespace
-
-std::string delete_save( const std::string &user_dir, const std::string &world, const std::string &save,
-                         bool delete_empty_world )
+// Takes the one delete there may be at a time (`deleting`); "" when taken, else why not.
+std::string begin_delete()
 {
-    {
-        std::lock_guard<std::mutex> lk( game_mutex );
-        if( game_on ) {
-            return "not while a game runs";
-        }
+    std::lock_guard<std::mutex> lk( game_mutex );
+    if( thread_exit ) {
+        return "unloading";
     }
+    if( game_on ) {
+        return "not while a game runs";
+    }
+    if( deleting ) {
+        return "a save is being deleted";
+    }
+    deleting = true;
+    return "";
+}
+
+void end_delete()
+{
+    std::lock_guard<std::mutex> lk( game_mutex );
+    deleting = false;
+}
+
+std::string delete_now( const std::string &user_dir, const std::string &world, const std::string &save,
+                        bool delete_empty_world )
+{
     std::string why;
     const fs::path user = checked_path( user_dir, why );
     if( user.empty() ) {
@@ -1113,6 +1170,79 @@ std::string delete_save( const std::string &user_dir, const std::string &world, 
         }
     }
     return "";
+}
+} // namespace
+
+std::string delete_save( const std::string &user_dir, const std::string &world, const std::string &save,
+                         bool delete_empty_world )
+{
+    const std::string busy = begin_delete();
+    if( !busy.empty() ) {
+        return busy;
+    }
+    std::string r;
+    try {
+        r = delete_now( user_dir, world, save, delete_empty_world );
+    } catch( ... ) {
+        end_delete();
+        throw;
+    }
+    end_delete();
+    return r;
+}
+
+std::string start_delete_save( const std::string &user_dir, const std::string &world, const std::string &save,
+                               bool delete_empty_world )
+{
+    const std::string busy = begin_delete();
+    if( !busy.empty() ) {
+        return busy;
+    }
+    std::lock_guard<std::mutex> lk( delete_mutex );
+    if( delete_thread.joinable() ) {
+        delete_thread.join();   // the last one, done (`deleting` was off)
+    }
+    delete_result.reset();
+    try {
+        delete_thread = std::thread( [user_dir, world, save, delete_empty_world] {
+            std::string r;
+            try {
+                r = delete_now( user_dir, world, save, delete_empty_world );
+            } catch( const std::exception &e ) {
+                r = std::string( "delete_save: " ) + e.what();
+            } catch( ... ) {
+                r = "delete_save failed";
+            }
+            {
+                std::lock_guard<std::mutex> dl( delete_mutex );
+                delete_result = std::move( r );
+            }
+            end_delete();
+        } );
+    } catch( const std::system_error & ) {
+        end_delete();
+        return "cannot create the delete thread";
+    }
+    return "";
+}
+
+delete_status take_delete_result()
+{
+    delete_status s;
+    {
+        std::lock_guard<std::mutex> lk( game_mutex );
+        s.running = deleting;
+    }
+    if( s.running ) {
+        return s;
+    }
+    std::lock_guard<std::mutex> lk( delete_mutex );
+    if( delete_result ) {
+        s.done = true;
+        s.result = std::move( *delete_result );
+        delete_result.reset();
+    }
+    return s;
 }
 
 uint64_t snapshot_seq()

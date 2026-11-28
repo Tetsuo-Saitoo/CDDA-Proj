@@ -33,6 +33,9 @@ class CddaSim : public godot::RefCounted
         godot::PackedStringArray list_saves( const godot::String &user_dir, const godot::String &world ) const;
         godot::String delete_save( const godot::String &user_dir, const godot::String &world,
                                    const godot::String &save, bool delete_empty_world );
+        godot::String start_delete_save( const godot::String &user_dir, const godot::String &world,
+                                         const godot::String &save, bool delete_empty_world );
+        godot::Dictionary take_delete_result();
         void stop();
         godot::String get_state() const;
         godot::String get_error() const;

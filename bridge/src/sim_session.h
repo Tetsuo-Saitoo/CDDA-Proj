@@ -63,6 +63,16 @@ std::vector<std::string> list_saves( const std::string &user_dir, const std::str
 // (on a partial failure: what was left).
 std::string delete_save( const std::string &user_dir, const std::string &world, const std::string &save,
                          bool delete_empty_world );
+// delete_save on a thread of its own, so the caller doesn't wait for a big world's files: "" when it started, else
+// why not (one delete at a time, and no game start while it runs). take_delete_result tells how it went.
+std::string start_delete_save( const std::string &user_dir, const std::string &world, const std::string &save,
+                               bool delete_empty_world );
+struct delete_status {
+    bool running = false;   // a delete runs
+    bool done = false;      // the last started delete is over and this is its result (given once)
+    std::string result;     // as delete_save's: "" deleted, else why not
+};
+delete_status take_delete_result();
 
 // The newest snapshot (0 before the first one).
 uint64_t snapshot_seq();
