@@ -104,6 +104,7 @@ var new_game := false
 var cheats_allowed := false
 ## Snapshot fetch and parse run on a WorkerThreadPool task (~0.85 MB of JSON, ~125 ms): -1 when none runs.
 var _snap_task := -1
+var _delete_task := -1   # delete_save_async's WorkerThreadPool task, -1 when none runs
 var _snap_job: SnapJob
 ## The last snapshot the delta call gave (it has key rows): the next fetch asks for what changed since it. Read by
 ## the worker while the world shows it, so nothing may change it or its Submaps (only mock mode edits Submaps).
@@ -193,14 +194,50 @@ static func delete_save_available() -> bool:
 ## never while a game started in this window boots or runs; the bridge checks the names again and deletes only
 ## inside user_dir's save folder.
 func delete_save(user_dir: String, world: String, save: String, delete_empty_world: bool) -> String:
+	var why := _delete_checks(user_dir, world, save)
+	if not why.is_empty():
+		return why
+	var r: Variant = ClassDB.instantiate("CddaSim").delete_save(user_dir, world, save, delete_empty_world)
+	return delete_reply(r)
+
+
+## delete_save on a worker thread, so a big world's many files don't freeze the window: the same checks here
+## first (their reason returned, nothing started), else "" and `done` is called later on the main thread with
+## delete_reply's line. One at a time.
+func delete_save_async(user_dir: String, world: String, save: String, delete_empty_world: bool,
+		done: Callable) -> String:
+	var why := _delete_checks(user_dir, world, save)
+	if not why.is_empty():
+		return why
+	if deleting():
+		return "a delete is still running"
+	_delete_task = WorkerThreadPool.add_task(func() -> void:
+		var r: Variant = ClassDB.instantiate("CddaSim").delete_save(user_dir, world, save, delete_empty_world)
+		_delete_done.call_deferred(r, done), false, "delete save")
+	return ""
+
+
+## Whether delete_save_async's delete is still running.
+func deleting() -> bool:
+	return _delete_task >= 0
+
+
+func _delete_done(r: Variant, done: Callable) -> void:
+	if _delete_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_delete_task)
+		_delete_task = -1
+	if done.is_valid():
+		done.call(delete_reply(r))
+
+
+func _delete_checks(user_dir: String, world: String, save: String) -> String:
 	if not delete_save_available():
 		return "this build of the bridge can't delete characters"
 	if _sim != null and not state in ["failed", "ended"]:
 		return "a game is running in this window"
 	if not user_dir.is_absolute_path() or not world in list_worlds(user_dir) or not save in list_saves(user_dir, world):
 		return "no such character"
-	var r: Variant = ClassDB.instantiate("CddaSim").delete_save(user_dir, world, save, delete_empty_world)
-	return delete_reply(r)
+	return ""
 
 
 ## The bridge's answer to delete_save as one plain line: "" only for an empty String (done), anything else a reason.
@@ -1323,3 +1360,6 @@ func _use_id_tables(generation: int, t: IdTables) -> void:
 
 func _exit_tree() -> void:
 	stop()
+	if _delete_task >= 0:   # a delete runs to its end; its answer goes nowhere
+		WorkerThreadPool.wait_for_task_completion(_delete_task)
+		_delete_task = -1

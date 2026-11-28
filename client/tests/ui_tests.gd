@@ -1129,6 +1129,53 @@ func _test_main_menu() -> void:
 	_check.call(not _has_button(m, "Delete character...") and not m.ask_delete(), "menu: no deleter, no Delete button")
 	m.free()
 	_test_menu_delete()
+	_test_menu_delete_async()
+
+
+## The delete off the main thread (deleter_async, main.gd's): a "deleting" page without buttons until the reply
+## comes; a refusal before it starts says why; LiveSession.delete_save_async starts nothing it can't check.
+func _test_menu_delete_async() -> void:
+	var disk := {"World": PackedStringArray(["Ann", "Bob"])}
+	var waiting: Array[Callable] = []
+	var refuse := [""]
+	var m := MainMenu.new()
+	ui.add_child(m)
+	m.deleter_async = func(w: String, s: String, done: Callable) -> Variant:
+		if not (refuse[0] as String).is_empty():
+			return refuse[0]
+		waiting.append(func() -> void:
+			var left: PackedStringArray = disk[w]
+			left.remove_at(left.find(s))
+			disk[w] = left
+			done.call(""))
+		return ""
+	m.relist = func() -> PackedStringArray: return PackedStringArray(disk.keys())
+	m.setup(m.relist.call(), func(w: String) -> PackedStringArray: return disk.get(w, PackedStringArray()))
+	m.show_page("load")
+	m.select_world("World")
+	m._save_list.select(1)
+	var offered: bool = _has_button(m, "Delete character...") and m.ask_delete()
+	var started: bool = m.confirm_delete() and m.deleting() and waiting.size() == 1 and disk["World"].size() == 2 \
+			and not m._box.get_children().any(func(c: Node) -> bool: return c is Button) \
+			and (m._box.get_node("Deleting") as Label).text.contains("Bob")
+	waiting[0].call()
+	var finished: bool = not m.deleting() and m.page == "load" and m.message == "Deleted Bob." \
+			and disk["World"] == PackedStringArray(["Ann"])
+	refuse[0] = "a delete is still running"
+	m.select_world("World")
+	m.ask_delete()
+	var refused: bool = not m.confirm_delete() and not m.deleting() and m.page == "load" and waiting.size() == 1 \
+			and m.message == "Couldn't delete Ann: a delete is still running"
+	m.free()
+	var s := LiveSession.new()
+	var called := [0]
+	var why := s.delete_save_async(preload("res://tests/test_dir.gd").global("nowhere"), "World", "Ann", true,
+			func(_r: String) -> void: called[0] += 1)
+	var none_started: bool = why != "" and not s.deleting() and called[0] == 0
+	s.free()
+	_check.call(offered and started and finished and refused and none_started, "menu delete off the main thread: "
+			+ "a deleting page without buttons until the reply, then the Load page; a refusal says why; nothing "
+			+ "starts that can't be checked (%s)" % [[offered, started, finished, refused, none_started]])
 
 
 func _has_button(m: MainMenu, text: String) -> bool:
