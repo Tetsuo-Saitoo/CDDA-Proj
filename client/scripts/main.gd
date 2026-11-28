@@ -1041,7 +1041,8 @@ func _show_main_menu(data_dir: String, user_dir: String) -> void:
 	if panel_root(vr) != null:   # on the VR panel: drawn larger, like the other menus there
 		PanelFit.apply(center, PANEL_UI_SCALE)
 	if LiveSession.delete_save_available():   # Load page: delete a character (and its world once empty)
-		main_menu.deleter = func(w: String, sv: String) -> String: return live.delete_save(user_dir, w, sv, true)
+		main_menu.deleter_async = func(w: String, sv: String, done: Callable) -> String:   # off the main thread
+			return live.delete_save_async(user_dir, w, sv, true, done)
 	main_menu.relist = func() -> PackedStringArray: return LiveSession.list_worlds(user_dir)
 	main_menu.setup(LiveSession.list_worlds(user_dir),
 			func(w: String) -> PackedStringArray: return LiveSession.list_saves(user_dir, w))
