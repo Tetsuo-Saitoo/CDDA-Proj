@@ -69,12 +69,25 @@ tree_state() {
         s="$(git_in "$d" status --porcelain --untracked-files=normal)" || die "can't read the git status of $d"
         [ -z "$s" ] || die "changed or untracked files in $d (commit or remove them first):"$'\n'"$(echo "$s" | head -20)"
     done
+    # Ignored files in the shipped folders are copied too, so only the known build output may be there.
+    local ign
+    ign="$(git_in "$src" status --porcelain --ignored -- client assets contracts/mock)" || die "can't read the git status of $src"
+    s="$(git_in "$src/cdda" status --porcelain --ignored -- data gfx)" || die "can't read the git status of $src/cdda"
+    s="$(printf '%s\n%s\n' "$ign" "$s" | sed -n 's/^!! //p' | while IFS= read -r f; do
+        case "$f" in
+            client/.godot/|client/bin/*.so|client/bin/*.dll|data/cache/|data/mods/TEST_DATA/lang/mo/) ;;
+            *) echo "$f" ;;
+        esac
+    done)"
+    [ -z "$s" ] || die "ignored files in shipped folders (move them out first):"$'\n'"$(echo "$s" | head -20)"
     echo "$(git_in "$src" rev-parse HEAD) $(git_in "$src/cdda" rev-parse HEAD)"
 }
 state="$(tree_state)"
 proj="${state% *}"
 code="${state#* }"
-case "$proj$code" in *[!0-9a-f]*|'') die "no commits for $src and $src/cdda" ;; esac
+for h in "$proj" "$code"; do
+    [ "${#h}" = 40 ] && [ -z "${h//[0-9a-f]/}" ] || die "no commits for $src and $src/cdda"
+done
 # CDDA3D_VERSION names a release build (vX.Y.Z); without it BUILD_INFO says it's a test build.
 version="${CDDA3D_VERSION:-}"
 case "$version" in
@@ -250,8 +263,12 @@ case "$src" in
         win_rest="${src:7}"
         leak_fixed+=(-e "${src:5:1}:/$win_rest" -e "${src:5:1}:\\${win_rest//\//\\}") ;;
 esac
-if grep -rlaiF "${leak_fixed[@]}" "$work/AppDir" >"$work/leaks.txt" ||
-    grep -rlaiE '[a-z]:[\\/]+users[\\/]+' "$work/AppDir" >>"$work/leaks.txt"; then
+found=0
+grep -rlaiF "${leak_fixed[@]}" "$work/AppDir" >"$work/leaks.txt" || found=$?
+found2=0
+grep -rlaiE '[a-z]:[\\/]+users[\\/]+' "$work/AppDir" >>"$work/leaks.txt" || found2=$?
+[ "$found" -le 1 ] && [ "$found2" -le 1 ] || die "the path scan failed"
+if [ "$found" = 0 ] || [ "$found2" = 0 ]; then
     cat "$work/leaks.txt"
     die "files above contain this machine's paths"
 fi
