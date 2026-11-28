@@ -734,6 +734,22 @@ func _jpeg_headers() -> void:
 		var ms := Time.get_ticks_msec() - t0
 		_check.call(s == Vector2i(40, 24) and ms < WALK_BUDGET_MS,
 				"qa jpeg: 256 KiB of %s before the frame: walked in %d ms (budget %d)" % [p[0], ms, WALK_BUDGET_MS])
+	# past the cap: a frame starting after JPEG_HEAD_MAX bytes of header (here 4 MiB of fill bytes) is unreadable,
+	# the walk stops at the cap, and a model with that image is refused
+	var huge := jpg.slice(0, bounds[0])
+	while huge.size() < 4 * ModelLibrary.JPEG_HEAD_MAX:
+		huge.append_array(fill)
+	huge.append_array(jpg.slice(bounds[0]))
+	var t1 := Time.get_ticks_msec()
+	var huge_size := ModelLibrary._image_size(huge, 0, huge.size())
+	var huge_ms := Time.get_ticks_msec() - t1
+	var huge_glb := ModelTests.glb_of({"asset": {"version": "2.0"}, "buffers": [{"byteLength": huge.size()}],
+			"bufferViews": [{"buffer": 0, "byteLength": huge.size()}],
+			"images": [{"bufferView": 0, "mimeType": "image/jpeg"}]}, huge)
+	var huge_why := ModelLibrary.new().check_glb(huge_glb)
+	_check.call(huge_size == Vector2i(-1, -1) and huge_ms < WALK_BUDGET_MS and huge_why == "bad image",
+			"qa jpeg: 4 MiB of header before the frame is unreadable (walked in %d ms, budget %d) and the model is refused (%s)"
+			% [huge_ms, WALK_BUDGET_MS, huge_why])
 	# a small frame inside an APP segment's data is data: the real frame is read, and a big one is refused
 	var hidden := PackedByteArray([0xFF, 0xD8, 0xFF, 0xE1, 0, 15, 0xFF, 0xC0, 0, 11, 8, 0, 8, 0, 8, 1, 1, 0x11, 0,
 			0xFF, 0xC0, 0, 11, 8, 0x13, 0x88, 0x13, 0x88, 1, 1, 0x11, 0, 0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 0x3F, 0, 0xFF, 0xD9])

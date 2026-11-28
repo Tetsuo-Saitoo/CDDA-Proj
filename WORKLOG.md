@@ -1,5 +1,6 @@
 # WORKLOG
 
+- 2026-11-28 — qa_hostile_tests: a model whose JPEG header runs past the 1 MiB cap is refused, and its header walk stays fast.
 - 2026-11-28 — v0.6.0 release check (lead-qa): run_tests, all 10 live suites, fp3d-sim-test (585/0) and the Linux AppImage check pass; the rebuilt AppImage (main 98ed342 / fork 9451d11) got the coordinator's GO.
 - 2026-11-28 — AppImage build: refuses an unclean checkout, rechecks both commits before packing, names the version (CDDA3D_VERSION), wider path scan; AppRun takes only an absolute XR_RUNTIME_JSON (8bf4cbf, lead-qa approved; two full test builds passed).
 - 2026-11-28 — Main menu: deleting a character runs off the main thread with a "Deleting..." page, so a big world no longer freezes the window. Model images: the JPEG header walk is bounded.
