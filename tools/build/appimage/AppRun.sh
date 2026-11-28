@@ -41,6 +41,13 @@ done
 [ "$town" = 1 ] || set -- --live "$@"
 
 if [ "$vr" = 1 ]; then
+    # Only an absolute XR_RUNTIME_JSON is used: a relative one would be read from (and SteamVR's start script run
+    # from) whatever folder the AppImage was started in.
+    case "${XR_RUNTIME_JSON:-}" in
+        ''|/*) ;;
+        *) say "XR_RUNTIME_JSON isn't an absolute path, so it is ignored."
+           unset XR_RUNTIME_JSON ;;
+    esac
     if [ -z "${XR_RUNTIME_JSON:-}" ]; then
         for steam in "$HOME/.steam/steam" "$HOME/.local/share/Steam" \
                      "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"; do

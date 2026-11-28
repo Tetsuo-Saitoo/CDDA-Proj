@@ -32,9 +32,19 @@ esac
 die() { echo "appimage.sh: $*" >&2; exit 1; }
 # git in a checkout, also in a Git worktree made on Windows: its .git file names its Git folder as D:/..., which
 # Linux can't open, so that is read as /mnt/d/... instead.
+# A checkout on a Windows drive is read with Windows' own git when WSL can run it: it sees the files as Windows does
+# (line endings, file modes) and answers in seconds, where Linux git over /mnt takes minutes and finds every file
+# changed.
 git_in() {
     local dir=$1
     shift
+    case "$dir" in
+        /mnt/[a-z]/*)
+            if command -v git.exe >/dev/null && command -v wslpath >/dev/null; then
+                git.exe -C "$(wslpath -w "$dir")" "$@" 2>/dev/null | tr -d '\r'
+                return
+            fi ;;
+    esac
     git -c safe.directory='*' -C "$dir" "$@" 2>/dev/null && return
     local gd
     gd="$(sed -n 's/^gitdir: //p' "$dir/.git" 2>/dev/null | tr -d '\r')"
@@ -48,6 +58,30 @@ git_in() {
 for c in mksquashfs rsync curl python3 objcopy objdump nm sha256sum dpkg-query ldconfig git; do
     command -v "$c" >/dev/null || die "missing $c (sudo apt install squashfs-tools rsync curl python3 binutils git)"
 done
+
+# The image must be exactly the committed sources: no changed or untracked files in this checkout or in cdda/
+# (ignored build output such as client/bin and CDDA's data/cache is fine), and cdda/ at the commit the checkout
+# records. Both commits are read now for BUILD_INFO and checked again before packing, so a merge or checkout
+# during the build stops it instead of shipping files from one commit under another's name.
+tree_state() {
+    local d s
+    for d in "$src" "$src/cdda"; do
+        s="$(git_in "$d" status --porcelain --untracked-files=normal)" || die "can't read the git status of $d"
+        [ -z "$s" ] || die "changed or untracked files in $d (commit or remove them first):"$'\n'"$(echo "$s" | head -20)"
+    done
+    echo "$(git_in "$src" rev-parse HEAD) $(git_in "$src/cdda" rev-parse HEAD)"
+}
+state="$(tree_state)"
+proj="${state% *}"
+code="${state#* }"
+case "$proj$code" in *[!0-9a-f]*|'') die "no commits for $src and $src/cdda" ;; esac
+# CDDA3D_VERSION names a release build (vX.Y.Z); without it BUILD_INFO says it's a test build.
+version="${CDDA3D_VERSION:-}"
+case "$version" in
+    '') version="test build" ;;
+    v[0-9]*.[0-9]*.[0-9]*) case "$version" in *[!v0-9.]*) die "CDDA3D_VERSION must look like v1.2.3" ;; esac ;;
+    *) die "CDDA3D_VERSION must look like v1.2.3" ;;
+esac
 [ -x "$godot" ] || die "no Godot $GODOT_VER editor at $godot (set GODOT)"
 godot_version="$("$godot" --version 2>/dev/null | head -1 || true)"
 case "$godot_version" in
@@ -190,10 +224,9 @@ done
 doc="$work/AppDir/usr/share/doc/cdda-3d"
 mkdir -p "$doc"
 cp "$dst/LICENSE.md" "$work/THIRD_PARTY_LICENSES.txt" "$doc/"
-proj="$(git_in "$src" rev-parse HEAD)" || die "no commit for $src"
-code="$(git_in "$src/cdda" rev-parse HEAD)" || die "no commit for $src/cdda"
+[ "$(tree_state)" = "$state" ] || die "the checkout or cdda/ moved to another commit during the build; build again"
 cat >"$doc/BUILD_INFO.txt" <<EOF
-CDDA-3D AppImage, built $(date -u +%Y-%m-%d) on $(. /etc/os-release && echo "$PRETTY_NAME")
+CDDA-3D $version, AppImage built $(date -u +%Y-%m-%d) on $(. /etc/os-release && echo "$PRETTY_NAME")
 CDDA-Proj $proj, CDDA-3D-code (cdda/) $code
 Godot $godot_version, Linux release template sha256 $TEMPLATE_SHA
 AppImage type2-runtime 20251108, sha256 $RUNTIME_SHA
@@ -208,8 +241,17 @@ ln -s cdda-3d.svg "$work/AppDir/.DirIcon"
 links="$(find "$work/AppDir" -type l -not -path "$work/AppDir/.DirIcon" -print | head -20)"
 [ -z "$links" ] || die "symlinks in the AppDir: $links"
 
-# Nothing from this machine's paths may ship (CDDA's source paths are mapped out at compile time).
-if grep -rlaF -e "$HOME" -e "$src" "$work/AppDir" >"$work/leaks.txt"; then
+# Nothing from this machine's paths may ship (CDDA's source paths are mapped out at compile time): the Linux home
+# and checkout, the checkout's Windows names when it lives on a Windows drive (D:\... and D:/...), and any Windows
+# user folder (C:\Users\..., any drive, either slash, any case).
+leak_fixed=(-e "$HOME" -e "$src")
+case "$src" in
+    /mnt/[a-z]/*)
+        win_rest="${src:7}"
+        leak_fixed+=(-e "${src:5:1}:/$win_rest" -e "${src:5:1}:\\${win_rest//\//\\}") ;;
+esac
+if grep -rlaiF "${leak_fixed[@]}" "$work/AppDir" >"$work/leaks.txt" ||
+    grep -rlaiE '[a-z]:[\\/]+users[\\/]+' "$work/AppDir" >>"$work/leaks.txt"; then
     cat "$work/leaks.txt"
     die "files above contain this machine's paths"
 fi
