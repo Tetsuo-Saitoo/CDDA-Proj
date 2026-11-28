@@ -196,9 +196,6 @@ void CddaSim::_bind_methods()
     ClassDB::bind_method( D_METHOD( "list_saves", "user_dir", "world" ), &CddaSim::list_saves );
     ClassDB::bind_method( D_METHOD( "delete_save", "user_dir", "world", "save", "delete_empty_world" ),
                           &CddaSim::delete_save );
-    ClassDB::bind_method( D_METHOD( "start_delete_save", "user_dir", "world", "save", "delete_empty_world" ),
-                          &CddaSim::start_delete_save );
-    ClassDB::bind_method( D_METHOD( "take_delete_result" ), &CddaSim::take_delete_result );
     ClassDB::bind_method( D_METHOD( "stop" ), &CddaSim::stop );
     ClassDB::bind_method( D_METHOD( "get_state" ), &CddaSim::get_state );
     ClassDB::bind_method( D_METHOD( "get_error" ), &CddaSim::get_error );
@@ -329,32 +326,6 @@ String CddaSim::delete_save( const String &user_dir, const String &world, const 
     } catch( const std::exception &e ) {
         return to_godot( std::string( "delete_save: " ) + e.what() );
     }
-}
-
-String CddaSim::start_delete_save( const String &user_dir, const String &world, const String &save,
-                                   bool delete_empty_world )
-{
-    try {
-        return to_godot( fp3d_session::start_delete_save( to_std( user_dir ), to_std( world ), to_std( save ),
-                         delete_empty_world ) );
-    } catch( const std::exception &e ) {
-        return to_godot( std::string( "delete_save: " ) + e.what() );
-    }
-}
-
-// {} when no delete runs and no result waits; {running: true} while one runs; {running: false, error: String}
-// once when it is over ("" deleted, else why not, as delete_save's).
-Dictionary CddaSim::take_delete_result()
-{
-    const fp3d_session::delete_status s = fp3d_session::take_delete_result();
-    Dictionary d;
-    if( s.running ) {
-        d["running"] = true;
-    } else if( s.done ) {
-        d["running"] = false;
-        d["error"] = to_godot( s.result );
-    }
-    return d;
 }
 
 godot::PackedStringArray CddaSim::list_saves( const String &user_dir, const String &world ) const

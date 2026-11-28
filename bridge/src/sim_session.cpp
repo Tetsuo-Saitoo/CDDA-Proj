@@ -10,12 +10,10 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <random>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
-#include <thread>
 
 #include "avatar.h"
 #include "debug.h"
@@ -90,13 +88,10 @@ bool game_wanted = false;     // start_impl set up the next game; the game threa
 bool game_on = false;         // a game is wanted or the game thread is in one (boot to end_game)
 bool thread_exit = false;     // unload(): tear down and end the thread
 bool thread_made = false;     // client side: the game thread was started (its first game's folders are kept)
-bool deleting = false;        // a delete_save runs (start_delete_save's thread or the caller's); no start meanwhile
-
-// start_delete_save's thread (a big world takes seconds to delete) and its result, until taken.
-std::mutex delete_mutex;
-std::thread delete_thread;
-std::optional<std::string> delete_result;
-std::atomic<bool> delete_cancel{ false };   // unload(): the delete stops at its next entry
+bool deleting = false;        // a delete_save runs (any thread); one at a time, and no start meanwhile
+std::atomic<bool> delete_cancel{ false };   // unload(): a delete running stops at its next entry
+// How long unload waits for a delete running on another thread to stop.
+constexpr std::chrono::seconds delete_stop_limit{ 10 };
 // How long a start waits for the last game to finish closing (ended or failed on its own) before refusing.
 constexpr std::chrono::seconds closing_limit{ 10 };
 
@@ -890,14 +885,18 @@ void unload()
         thread_exit = true;
     }
     game_cv.notify_all();
+    // A delete running on another thread (a client's worker) runs this library's code too: it stops at its next
+    // entry; wait for that, only so long.
     delete_cancel.store( true );
-    std::thread deleter;
+    bool delete_over = true;
     {
-        std::lock_guard<std::mutex> lk( delete_mutex );
-        deleter = std::move( delete_thread );
+        std::unique_lock<std::mutex> lk( game_mutex );
+        delete_over = game_cv.wait_for( lk, delete_stop_limit, [] {
+            return !deleting;
+        } );
     }
-    if( deleter.joinable() ) {
-        deleter.join();   // outside the lock: the delete takes it to leave its result
+    if( !delete_over ) {
+        keep_library_loaded();
     }
     // A thread stuck in an abandoned boot: wait only so long, then leave it to the process's exit (its own
     // teardown can't run then).
@@ -1060,8 +1059,11 @@ std::string begin_delete()
 
 void end_delete()
 {
-    std::lock_guard<std::mutex> lk( game_mutex );
-    deleting = false;
+    {
+        std::lock_guard<std::mutex> lk( game_mutex );
+        deleting = false;
+    }
+    game_cv.notify_all();
 }
 
 std::string delete_now( const std::string &user_dir, const std::string &world, const std::string &save,
@@ -1189,60 +1191,6 @@ std::string delete_save( const std::string &user_dir, const std::string &world, 
     }
     end_delete();
     return r;
-}
-
-std::string start_delete_save( const std::string &user_dir, const std::string &world, const std::string &save,
-                               bool delete_empty_world )
-{
-    const std::string busy = begin_delete();
-    if( !busy.empty() ) {
-        return busy;
-    }
-    std::lock_guard<std::mutex> lk( delete_mutex );
-    if( delete_thread.joinable() ) {
-        delete_thread.join();   // the last one, done (`deleting` was off)
-    }
-    delete_result.reset();
-    try {
-        delete_thread = std::thread( [user_dir, world, save, delete_empty_world] {
-            std::string r;
-            try {
-                r = delete_now( user_dir, world, save, delete_empty_world );
-            } catch( const std::exception &e ) {
-                r = std::string( "delete_save: " ) + e.what();
-            } catch( ... ) {
-                r = "delete_save failed";
-            }
-            {
-                std::lock_guard<std::mutex> dl( delete_mutex );
-                delete_result = std::move( r );
-            }
-            end_delete();
-        } );
-    } catch( const std::system_error & ) {
-        end_delete();
-        return "cannot create the delete thread";
-    }
-    return "";
-}
-
-delete_status take_delete_result()
-{
-    delete_status s;
-    {
-        std::lock_guard<std::mutex> lk( game_mutex );
-        s.running = deleting;
-    }
-    if( s.running ) {
-        return s;
-    }
-    std::lock_guard<std::mutex> lk( delete_mutex );
-    if( delete_result ) {
-        s.done = true;
-        s.result = std::move( *delete_result );
-        delete_result.reset();
-    }
-    return s;
 }
 
 uint64_t snapshot_seq()

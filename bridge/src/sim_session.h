@@ -59,20 +59,11 @@ std::vector<std::string> list_saves( const std::string &user_dir, const std::str
 // file and folder CDDA keeps for it in the world's folder (<its save file's base name>.<anything>), the save file
 // last. `delete_empty_world` then deletes the whole world folder when no save file is left in it. Links and
 // junctions are removed, never followed. Refused while this process's game hasn't finished, or while another
-// process plays that world (start() holds a lock on it until its game thread is done). "" when done, else why
-// (on a partial failure: what was left).
+// process plays that world (start() holds a lock on it until its game thread is done). May run on any thread: one
+// delete at a time ("a save is being deleted"), and no start while it runs. "" when done, else why (on a partial
+// failure: what was left).
 std::string delete_save( const std::string &user_dir, const std::string &world, const std::string &save,
                          bool delete_empty_world );
-// delete_save on a thread of its own, so the caller doesn't wait for a big world's files: "" when it started, else
-// why not (one delete at a time, and no game start while it runs). take_delete_result tells how it went.
-std::string start_delete_save( const std::string &user_dir, const std::string &world, const std::string &save,
-                               bool delete_empty_world );
-struct delete_status {
-    bool running = false;   // a delete runs
-    bool done = false;      // the last started delete is over and this is its result (given once)
-    std::string result;     // as delete_save's: "" deleted, else why not
-};
-delete_status take_delete_result();
 
 // The newest snapshot (0 before the first one).
 uint64_t snapshot_seq();
