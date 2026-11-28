@@ -36,7 +36,7 @@ add_library(fp3d-cdda SHARED
     src/cdda_sim.cpp
     src/sim_session.cpp
     ${MESSAGES_CPP})
-target_link_libraries(fp3d-cdda PRIVATE cataclysm-tiles-common godot::cpp)
+target_link_libraries(fp3d-cdda PRIVATE cataclysm-tiles-common godot::cpp ${CMAKE_DL_LIBS})
 target_include_directories(fp3d-cdda PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(fp3d-cdda PRIVATE SDL_MAIN_HANDLED)
 # The bridge's own code handles data from scripts, so it keeps stack protection (CDDA builds with /GS- on MSVC).

@@ -193,7 +193,7 @@ struct effect_view { string id /* effect_type id, e.g. drunk, bleed; up to 64 by
 // JSON: "effects":[{"id":"stunned","name":"Stunned","body_part":0,"intensity":1,"rating":-1,"seconds_left":300}]
 struct gun_view { uint32 type /* itype */; int16 dirt /* CDDA's fouling 0..10000; JSON: left out for a NON_FOULING gun */;
                   int32 rounds /* loaded rounds; JSON: left out for a gun that takes no ammo */;
-                  std::vector<string> faults /* fault ids it has (jams: gun_mechanical_simple ones); cap 16, ids up to 64 bytes */;
+                  std::vector<string> faults /* fault ids it has (jams: gun_mechanical_simple ones), known ids only; cap 16, ids up to 64 bytes */;
                   bool suppressed /* a gunmod, built-in too, lowers its report (loudness_modifier < 0 or loudness_multiplier < 1,
                                      as item::gun_noise counts it); JSON: "suppressed":true after faults, left out when false */;
                   // Gun mods by hand (2026-11-17), always present on a bridge that has them:
