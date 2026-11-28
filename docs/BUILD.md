@@ -159,7 +159,9 @@ Needs: Visual Studio 2022 Build Tools (C++ workload, CMake, Windows SDK), Git, P
    (`CDDA-3D-x86_64.AppImage`, its `.sha256`, `THIRD_PARTY_LICENSES.txt`). The first run downloads Godot's
    export templates (1.3 GB, only the Linux release template is kept) and the AppImage runtime into `~/tools`,
    both checked against pinned SHA-256; it needs Godot 4.7.2's Linux editor (`$GODOT`, else
-   `~/tools/godot-4.7.2/`). Playing: `chmod +x CDDA-3D-x86_64.AppImage`, then `./CDDA-3D-x86_64.AppImage`
+   `~/tools/godot-4.7.2/`). It builds only a clean checkout (no changed or untracked files here or in
+   `cdda/`, which must be at the commit the checkout records) and stops if either moves during the build;
+   `CDDA3D_VERSION=v1.2.3` names a release in BUILD_INFO (else "test build"). Playing: `chmod +x CDDA-3D-x86_64.AppImage`, then `./CDDA-3D-x86_64.AppImage`
    opens the main menu of a live game (F5 saves, closing saves) on the desktop, `--vr` in VR (the system's OpenXR runtime; SteamVR is preferred and
    started when installed, like `tools/vr/play_vr.sh`), `--town` the mock town; other step 5/6 options pass
    through. Saves, keys and logs stay in `~/.local/share/godot/app_userdata/CDDA-3D/`; no VR runtime is inside.

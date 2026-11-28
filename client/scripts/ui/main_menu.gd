@@ -28,8 +28,12 @@ var _taken := {}   # lower-case name -> true, every existing world
 ## world -> PackedStringArray of saves; Callable(world) -> PackedStringArray.
 var saves_of := Callable()
 ## Deletes a character: Callable(world, save) -> String, "" when done, else why (main.gd: LiveSession.delete_save).
-## Unset: the Load page has no Delete button.
+## Unset (and deleter_async too): the Load page has no Delete button.
 var deleter := Callable()
+## The same off the main thread, used when set: Callable(world, save, done: Callable(reply)) -> String, "" when
+## the delete started (the "deleting" page shows until `done` gets the reply), else why (main.gd:
+## LiveSession.delete_save_async).
+var deleter_async := Callable()
 ## Callable() -> PackedStringArray: the worlds again after a delete (the last character takes its world along).
 var relist := Callable()
 ## {world, save, last} while the "delete" page asks to confirm.
@@ -180,7 +184,7 @@ func show_page(p: String) -> void:
 				_world_list.select(0)
 				_fill_saves()
 			_button("Load", start_load)
-			if deleter.is_valid():
+			if can_delete():
 				_button("Delete character...", ask_delete)
 			_button("Back", func() -> void: show_page("main"))
 		"delete":
@@ -199,6 +203,15 @@ func show_page(p: String) -> void:
 			(func() -> void:   # Enter keeps the character
 				if is_instance_valid(keep) and keep.is_inside_tree():
 					keep.grab_focus()).call_deferred()
+		"deleting":   # no buttons until the delete answers
+			title.text = "Deleting..."
+			var l := Label.new()
+			l.name = "Deleting"
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.custom_minimum_size.x = 420
+			l.text = "Deleting %s from %s. A big world can take a while." \
+					% [shown(pending_delete.get("save", "")), shown(pending_delete.get("world", ""))]
+			_box.add_child(l)
 	_msg = Label.new()
 	_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_box.add_child(_msg)
@@ -258,7 +271,7 @@ func ask_delete() -> bool:
 	var world := _selected(_world_list, worlds)
 	var saves := _saves(world)
 	var save := _selected(_save_list, saves)
-	if not deleter.is_valid() or world.is_empty() or save.is_empty():
+	if not can_delete() or world.is_empty() or save.is_empty():
 		set_message("Pick a world and a character.")
 		return false
 	set_message("")
@@ -283,21 +296,46 @@ static func shown(n: Variant) -> String:
 	return Snapshot.plain_text(n, 64)
 
 
+## Whether the Load page offers to delete a character.
+func can_delete() -> bool:
+	return deleter.is_valid() or deleter_async.is_valid()
+
+
+## Whether a delete started from here is still running (the "deleting" page).
+func deleting() -> bool:
+	return page == "deleting"
+
+
 ## "Delete" on the confirm: deletes the character asked about if it is still listed, lists the worlds again and
-## goes back to the Load page (the main page when no world is left). True when it was deleted.
+## goes back to the Load page (the main page when no world is left). With deleter_async the "deleting" page shows
+## until it answers. True when it was deleted, or the delete started.
 func confirm_delete() -> bool:
 	var p := pending_delete
 	pending_delete = {}
 	var world: String = p.get("world", "")
 	var save: String = p.get("save", "")
-	if not deleter.is_valid() or world.is_empty() or save.is_empty():
+	if not can_delete() or world.is_empty() or save.is_empty():
 		_back_to_load(world)
 		return false
 	if not world in worlds or not save in _saves(world):   # gone since the confirm opened
 		set_message("%s is no longer in %s." % [shown(save), shown(world)])
 		_back_to_load(world)
 		return false
-	var err := LiveSession.delete_reply(deleter.call(world, save))
+	if not deleter_async.is_valid():
+		return _finish_delete(world, save, deleter.call(world, save))
+	var why: Variant = deleter_async.call(world, save,
+			func(reply: Variant) -> void: _finish_delete(world, save, reply))
+	if not (why is String and (why as String).is_empty()):   # refused before it started: why, or no answer
+		return _finish_delete(world, save, why if why is String else null)
+	pending_delete = {"world": world, "save": save}
+	show_page("deleting")
+	return true
+
+
+## The delete's reply: lists the worlds again, says how it went and goes back to the Load page. True when deleted.
+func _finish_delete(world: String, save: String, reply: Variant) -> bool:
+	pending_delete = {}
+	var err := LiveSession.delete_reply(reply)
 	if relist.is_valid():
 		var v: Variant = relist.call()
 		if v is PackedStringArray:
