@@ -349,7 +349,23 @@ func _test_hostile(glb: PackedByteArray) -> void:
 	var walk_ok := ModelLibrary._image_size(plain_jpg, 0, plain_jpg.size()) == Vector2i(32, 16)
 	for bad: PackedByteArray in [stuffed, scan_first, short_len, two_soi, eoi_first]:
 		walk_ok = walk_ok and ModelLibrary._image_size(bad, 0, bad.size()) == Vector2i(-1, -1)
-	_check.call(walk_ok, "JPEG size: read from the first frame of a plain header; odd marker sequences are unreadable")
+	# the walk is bounded: the frame must start within JPEG_HEAD_MAX bytes (qa_hostile_tests: long legal walks read)
+	var sof := PackedByteArray([0xFF, 0xC0, 0, 11, 8, 0, 16, 0, 32, 1, 1, 0x11, 0]) + tail
+	var few_fills := PackedByteArray([0xFF, 0xD8, 0xFF, 0xFF, 0xFF, 0xFF]) + sof
+	var app := PackedByteArray([0xFF, 0xE1, 0xFF, 0xFF])   # one APP1 of the longest length
+	app.resize(65537)
+	var long_head := PackedByteArray([0xFF, 0xD8])
+	while long_head.size() + app.size() < ModelLibrary.JPEG_HEAD_MAX:
+		long_head.append_array(app)
+	var under := long_head + sof
+	long_head.append_array(app)
+	var over := long_head + sof
+	var bounded: bool = ModelLibrary._image_size(few_fills, 0, few_fills.size()) == Vector2i(32, 16) \
+			and ModelLibrary._image_size(under, 0, under.size()) == Vector2i(32, 16) \
+			and ModelLibrary._image_size(over, 0, over.size()) == Vector2i(-1, -1)
+	walk_ok = walk_ok and bounded
+	_check.call(walk_ok, "JPEG size: read from the first frame of a plain header; odd marker sequences are unreadable; "
+			+ "the frame must start within JPEG_HEAD_MAX bytes (bounded %s)" % bounded)
 	var cases := [
 		["image without mimeType", glb_of({"asset": asset, "buffers": [{"byteLength": png.size()}],
 				"bufferViews": [{"buffer": 0, "byteLength": png.size()}], "images": [{"bufferView": 0}]}, png), "mimeType"],

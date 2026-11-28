@@ -256,7 +256,7 @@ func _run_delete() -> void:
 	await _start_main()
 	var menu := _main.main_menu
 	var saves := LiveSession.list_saves(_user_dir, WORLD)
-	_check(menu != null and menu.deleter.is_valid() and WORLD in menu.worlds and saves.size() == 1,
+	_check(menu != null and menu.deleter_async.is_valid() and WORLD in menu.worlds and saves.size() == 1,
 			"the menu lists %s with its character (%s) and can delete" % [WORLD, saves])
 	if _failed > 0:
 		_finish()
@@ -277,10 +277,14 @@ func _run_delete() -> void:
 			and confirm.text.contains("last character in " + WORLD), "the confirm names the character and its world")
 	var yes: Button = menu._box.get_node_or_null("DeleteButton")
 	yes.pressed.emit()
+	var shown_busy: bool = menu.deleting() and menu._box.get_node_or_null("Deleting") != null
+	var answered := await _until(func() -> bool: return not menu.deleting(), OP_TIMEOUT_MS, false)
 	var gone := not DirAccess.dir_exists_absolute(_user_dir.path_join("save").path_join(WORLD))
-	_check(menu.message == "Deleted %s, and the world %s with them." % [MainMenu.shown(saves[0]), WORLD]
+	_check(shown_busy and answered and not _live.deleting()
+			and menu.message == "Deleted %s, and the world %s with them." % [MainMenu.shown(saves[0]), WORLD]
 			and not WORLD in LiveSession.list_worlds(_user_dir) and gone,
-			"Delete removes the character and its empty world (%s; folder gone %s)" % [menu.message, gone])
+			"Delete runs off the main thread (a deleting page meanwhile), then removes the character and its empty "
+			+ "world (%s; folder gone %s)" % [menu.message, gone])
 	await _small_chargen(menu)
 	_main.queue_free()
 	await process_frame

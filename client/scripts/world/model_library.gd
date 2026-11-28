@@ -49,6 +49,9 @@ const MAX_IMAGE_SIDE := 4096
 const MAX_IMAGE_PIXELS := 2 * 2048 * 2048
 ## Decoded image bytes (4 per pixel) of all loaded models together.
 const MAX_IMAGE_BYTES := 512 << 20
+## A JPEG's header walked for its size (_image_size): its first frame must start within this many bytes, else the
+## image is unreadable.
+const JPEG_HEAD_MAX := 1 << 20
 ## MODELS.md budgets go up to 15,000 triangles; this leaves room without letting a file stall the game.
 const MAX_TRIANGLES := 60000
 const MAX_MARKERS := 128
@@ -1203,7 +1206,8 @@ static func _image_mime(bytes: PackedByteArray, at: int, n: int) -> String:
 ## A JPEG is walked segment by segment from SOI, the way decoders do: only known segments (APPn, COM, DQT, DHT,
 ## DRI, DAC, SOFn; RSTn and TEM without a length), each length at least 2 and inside the image, fill bytes
 ## (FF FF) skipped. Anything else before the first SOF (FF 00, another SOI, EOI, SOS, unknown markers, a byte
-## that isn't FF where a marker belongs) makes it unreadable.
+## that isn't FF where a marker belongs) makes it unreadable, as does a first SOF not starting within JPEG_HEAD_MAX
+## bytes.
 static func _image_size(bytes: PackedByteArray, at: int, n: int) -> Vector2i:
 	match _image_mime(bytes, at, n):
 		"image/png":
@@ -1214,6 +1218,8 @@ static func _image_size(bytes: PackedByteArray, at: int, n: int) -> Vector2i:
 			var i := at + 2
 			var end := at + n
 			while i + 2 <= end:
+				if i - at >= JPEG_HEAD_MAX:
+					return Vector2i(-1, -1)
 				if bytes[i] != 0xFF:
 					return Vector2i(-1, -1)
 				var mk := bytes[i + 1]
