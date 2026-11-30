@@ -5,6 +5,9 @@ extends SceneTree
 ##     player, the gun has a round less.
 ##  2. R reloads it (CDDA's magazine list answered with its first entry when asked): another magazine goes in
 ##     (the kit's spares hold 10, so the count changes rather than rises).
+##  2a. The mouse buttons as hands (HandButtons): RMB held aims, LMB fires one round, letting go cancels; then a
+##     lighter wielded: an RMB click asks CDDA's examine of the square ahead (its own prompt). `--hands-only` stops
+##     after these (a real-screen run: no --headless, `--shots=<folder>` saves the viewport at each step).
 ##  3. A wooden spear at the feet is wielded and the main hand strikes a zombie a knight's move off, aimed at its
 ##     square (`fp3d_attack_main_aim_at` by queue_action_at): the swing request is answered and the strike lands or
 ##     misses on that zombie.
@@ -108,14 +111,19 @@ func _run() -> void:
 	if _live.state == "running":
 		await _gun_live()
 	if _live.state == "running":
+		await _hand_gun_live()
+	if _live.state == "running":
+		await _hand_tool_live()
+	var all := not "--hands-only" in OS.get_cmdline_user_args()   # a real-screen run of the mouse hands alone
+	if all and _live.state == "running":
 		await _reach_live()
-	if _live.state == "running":
+	if all and _live.state == "running":
 		await _melee_live()
-	if _live.state == "running":
+	if all and _live.state == "running":
 		await _smash_live()
-	if _live.state == "running":
+	if all and _live.state == "running":
 		await _explosion_live()
-	if _live.state == "running":
+	if all and _live.state == "running":
 		await _pain_live()
 	if _live.state != "running":
 		_check(false, "the game kept running (%s %s)" % [_live.state, _live.error])
@@ -168,6 +176,227 @@ func _gun_live() -> void:
 	var reloaded := func() -> bool: return gun.call().get("rounds", -1) not in [rounds1, 0, -1] and _in_loop()
 	_check(await _until(reloaded, OP_TIMEOUT_MS, true), "R: the Glock reloads (%s, rounds %d -> %d)"
 			% ["CDDA asked which magazine" if listed else "no list", rounds1, gun.call().get("rounds", -1)])
+
+
+## 2a: the mouse buttons as hands in first person with the Glock wielded (HandButtons). With the zombie ahead in
+## sight: RMB held asks CDDA for a target, an LMB click fires one round, still held CDDA aims again by itself, and
+## letting go cancels back to the main loop; then RMB let go right after the click: CDDA's aiming again is cancelled
+## when it shows. In the basement under the hub's stairs (nothing in sight, so CDDA doesn't aim again): still held,
+## the button fires again itself. Each time nothing opens after the release. The clicks go in through Input as a
+## real mouse's do (_mouse). On a real screen the mouse stays captured and the viewport is saved (--shots=).
+func _hand_gun_live() -> void:
+	await _face(_ahead(3, 0), CHEST_M)
+	var plan: Array = _main._hand_plan(HandButtons.AIM_BUTTON)
+	var held := await _rmb_fire(true, "hand_aim")
+	_check(plan[0] == "aim" and held["ok"],
+			("hands: RMB held aims, an LMB click fires one round, still held it aims again (%s), letting go cancels; "
+			+ "nothing opens after (%s, plan %s)") % ["CDDA's own" if held["refired"] == 0
+			else "the button's fire: the zombie is gone", held, plan])
+	var quick := await _rmb_fire(false, "")
+	_check(quick["ok"], "hands: RMB let go right after the shot: CDDA's aiming again is cancelled, nothing open (%s)"
+			% [quick])
+	var me0: Vector3i = _main.world.snapshot.player_pos
+	var back0 := _ahead(3, 0)
+	if await _to_basement(me0):
+		await _face(_ahead(4, 0), 1.0)
+		var alone := await _rmb_fire(true, "hand_aim_basement")
+		_check(alone["ok"] and alone["refired"] == 1,
+				"hands: nothing in sight, still held after the shot: the button fires again itself, once (%s)" % [alone])
+	if _main.world.snapshot.player_pos == me0 or await _teleport(me0):
+		await _eyes_there()
+		await _face(back0, CHEST_M)
+
+
+## RMB held, then an LMB click (a second one if the first only put the cursor on the crosshair's square, headless).
+## `hold_on`: still held, a target prompt again (`refired`: how many times the button fired again itself, main's
+## count), then RMB let go; else RMB let go right after the click. Then back in the main loop with nothing showing for a few
+## seconds. `ok`: aimed, one round fired, aimed again when held on, back, nothing after, the mouse captured while
+## aiming (real screen). `shot`: a name to save the viewport under when aiming (and "_again"), "" for none.
+func _rmb_fire(hold_on: bool, shot: String) -> Dictionary:
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var gun := func() -> Dictionary: return _main.world.snapshot.player_gun
+	var rounds0: int = gun.call().get("rounds", -1)
+	var shots0 := _shots
+	var refires0: int = _main.aim_refires
+	var aiming := func() -> bool: return _main.request_ui.target_widget() != null
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	var aimed := await _until(aiming, ASK_TIMEOUT_MS, false)
+	if shot != "":
+		await _shot(shot)
+	var modes := [Input.mouse_mode]
+	for i in 2:
+		if not aimed or _shots > shots0:
+			break
+		await _mouse(MOUSE_BUTTON_LEFT, true)
+		await _mouse(MOUSE_BUTTON_LEFT, false)
+		if not hold_on:
+			break
+		await _until(func() -> bool: return _shots > shots0, 3000, false)
+	if not hold_on:
+		await _mouse(MOUSE_BUTTON_RIGHT, false)
+	var fired := func() -> bool: return _shots > shots0 and gun.call().get("rounds", -1) < rounds0
+	var hit := await _until(fired, OP_TIMEOUT_MS, false)
+	var again := not hold_on
+	if hold_on:
+		again = await _until(aiming, OP_TIMEOUT_MS, false)
+		modes.append(Input.mouse_mode)
+		if shot != "":
+			await _shot(shot + "_again")
+		await _mouse(MOUSE_BUTTON_RIGHT, false)
+	var back := await _until(func() -> bool: return _in_loop() and not _main._aim_hold, OP_TIMEOUT_MS, false)
+	var stray := await _until(_main.request_ui.is_showing, 3000, false)   # a fire left queued would open one now
+	var what := "%s request" % _live.request.get("kind", "") if stray else "none"
+	if stray:
+		root.push_input(_esc_key())
+		await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var real := DisplayServer.get_name() != "headless"
+	var captured := modes.all(func(m: int) -> bool: return m == Input.MOUSE_MODE_CAPTURED)
+	return {"ok": aimed and hit and again and back and not stray and _shots == shots0 + 1 and (captured or not real),
+			"aimed": aimed, "rounds": [rounds0, gun.call().get("rounds", -1)], "kicks": _shots - shots0,
+			"again": again, "refired": _main.aim_refires - refires0, "back": back, "after": what, "modes": modes}
+
+
+## Teleports the player onto free floor beside the foot of the hub's stairs down (the basement: nothing in sight);
+## the range's teleport may set you down a step off. True once on that level, the eyes there.
+func _to_basement(me0: Vector3i) -> bool:
+	var foot: Variant = _ter_near(_cp.tables.index_of("ter", "t_stairs_up"), me0 + Vector3i(0, 0, -1), 40)
+	var stands: Array[Vector3i] = []
+	if foot is Vector3i:
+		for d: Vector3i in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -1, 0)]:
+			var q: Vector3i = foot + d
+			if _main.world.catalog.style_for(_ter_at(q)).kind == TerrainCatalog.Kind.FLOOR \
+					and _main.world.snapshot.creature_at(q) == null:
+				stands.append(q)
+	if stands.is_empty() or not _live.can_teleport():
+		_check(false, "hands: a basement square to fire from (stairs foot %s, %s)" % [foot, _live.can_teleport()])
+		return false
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	await _op_id(_live.cheat_teleport(stands[0]), "Teleport to %s" % stands[0])
+	var down := func() -> bool: return _main.world.snapshot.player_pos.z == stands[0].z and _in_loop()
+	var ok := await _until(down, OP_TIMEOUT_MS, true)
+	_check(ok, "hands: teleported into the basement (%s, asked %s)" % [_main.world.snapshot.player_pos, stands[0]])
+	if ok:
+		await _eyes_there()
+	return ok
+
+
+## Waits (5 s at most) until the eyes stand over the player's square: after a teleport they glide there.
+func _eyes_there() -> void:
+	var there := func() -> bool:
+		var cam := _main.get_viewport().get_camera_3d()
+		var d := _main.world.coords.ms_center_to_world(_main.world.snapshot.player_pos) - cam.global_position
+		return Vector2(d.x, d.z).length() < 0.2
+	await _until(there, 5000, false)
+
+
+## 2a: a lighter (a tool) in the main hand, beside the hub's lit fireplace: an RMB click at it asks CDDA's examine
+## there, which answers with its own menu (nothing lit or put out unasked); Esc backs out to the main loop. On a
+## real screen the cursor shows for that menu and the viewport is saved. Then back where the player stood.
+func _hand_tool_live() -> void:
+	var lighter := _cp.tables.index_of("itype", "lighter")
+	var hearth := _cp.tables.index_of("furn", "f_fireplace")
+	var me0: Vector3i = _main.world.snapshot.player_pos
+	var back0 := _ahead(3, 0)
+	var place: Variant = _ter_near(hearth, me0, 30, true) if hearth >= 0 else null
+	var stands: Array[Vector3i] = []   # free floor around it, straight sides first
+	if place is Vector3i:
+		for d: Vector3i in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -1, 0),
+				Vector3i(1, 1, 0), Vector3i(-1, 1, 0), Vector3i(1, -1, 0), Vector3i(-1, -1, 0)]:
+			var q: Vector3i = place + d
+			if _main.world.catalog.style_for(_ter_at(q)).kind == TerrainCatalog.Kind.FLOOR \
+					and _ter_at(q, true) <= 0 and _main.world.snapshot.creature_at(q) == null:
+				stands.append(q)
+	if lighter < 0 or stands.is_empty() or not _live.can_teleport():
+		print("  (the tool click not tried: %s)" % ("no lighter" if lighter < 0 else "no fireplace with a free square"
+				if stands.is_empty() else "no teleport cheat"))
+		return
+	_check(await _op_id(_live.range_spawn_item(lighter, 1, me0), "Spawn lighter") == "", "a lighter at the feet")
+	if not await _wield("lighter", "lighter"):
+		return
+	# the range's teleport sets you down a few steps off a square beside a fire: then walk up to it
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var from: Vector3i = _main.world.snapshot.player_pos
+	await _op_id(_live.cheat_teleport(stands[0]), "Teleport to %s" % stands[0])
+	await _until(func() -> bool: return _main.world.snapshot.player_pos != from and _in_loop(), ASK_TIMEOUT_MS, true)
+	var path: Array[Vector3i] = [_main.world.snapshot.player_pos]
+	var gap := func() -> Vector3i: return (place as Vector3i) - _main.world.snapshot.player_pos
+	for i in 8:
+		var g: Vector3i = gap.call()
+		if g.z != 0 or maxi(absi(g.x), absi(g.y)) <= 1:
+			break
+		var at: Vector3i = _main.world.snapshot.player_pos
+		_live.queue_action(Main.OCT_ACTIONS[Main.OCT_STEPS.find(Vector2i(signi(g.x), signi(g.y)))])
+		await _until(func() -> bool: return _main.world.snapshot.player_pos != at and _in_loop(), ASK_TIMEOUT_MS, true)
+		path.append(_main.world.snapshot.player_pos)
+	var off: Vector3i = gap.call()
+	var beside := off.z == 0 and maxi(absi(off.x), absi(off.y)) == 1
+	_check(beside, "beside the fireplace at %s (teleported, then walked %s)" % [place, path])
+	if not beside:
+		await _teleport(me0)
+		return
+	await _eyes_there()   # the eyes glide to the new square: face the fireplace from there
+	await _face(place, 0.5)
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var plan: Array = _main._hand_plan(HandButtons.RIGHT)
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	var asked := await _until(_main.request_ui.is_showing, ASK_TIMEOUT_MS, false)
+	var what := "%s %s" % [_live.request.get("kind", ""), CddaText.plain(str(_live.request.get("title", ""))
+			+ " " + str(_live.request.get("text", ""))).strip_edges().left(80)]
+	await _shot("hand_tool")
+	var mode := Input.mouse_mode
+	for i in 3:   # back out of CDDA's prompt (and any it chains)
+		if not _main.request_ui.is_showing():
+			break
+		root.push_input(_esc_key())
+		await _until(func() -> bool: return not _main.request_ui.is_showing(), 3000, false)
+	var back := await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var real := DisplayServer.get_name() != "headless"
+	_check(plan == ["use", HandButtons.USE_ACTION, place] and asked and back
+			and (not real or mode == Input.MOUSE_MODE_VISIBLE),
+			("hands: a lighter in the main hand at the lit fireplace: an RMB click asks CDDA's examine there (%s), "
+			+ "which answers with its own menu (%s: %s), Esc backs out (%s); mouse mode %d") % [plan, asked, what, back,
+			mode])
+	if await _teleport(me0):
+		await _face(back0, CHEST_M)
+
+
+## The mouse button `idx` pressed or let go at the screen centre the way a real mouse's goes: through Input (the
+## held state main reads), which hands it to the window; headless has no window to hand it to, so it is pushed
+## there instead. Then two frames.
+func _mouse(idx: MouseButton, down: bool) -> void:
+	var mb := InputEventMouseButton.new()
+	mb.button_index = idx
+	mb.pressed = down
+	mb.position = _main.get_viewport().get_visible_rect().size / 2.0
+	mb.global_position = mb.position
+	var got := [false]
+	var seen := func(e: InputEvent) -> void:
+		var m := e as InputEventMouseButton
+		if m != null and m.button_index == idx and m.pressed == down:
+			got[0] = true
+	root.window_input.connect(seen)
+	Input.parse_input_event(mb)
+	await process_frame
+	await process_frame
+	root.window_input.disconnect(seen)
+	if not got[0]:
+		root.push_input(mb)
+		await process_frame
+		await process_frame
+
+
+## A few frames on, the game's own viewport saved as <name>.png in --shots=<an existing folder> (real screen only).
+func _shot(name: String) -> void:
+	for i in 6:
+		await process_frame
+	if DisplayServer.get_name() == "headless":
+		return
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shots=") and DirAccess.dir_exists_absolute(a.trim_prefix("--shots=")):
+			var img := root.get_texture().get_image()
+			if img != null:
+				img.save_png(a.trim_prefix("--shots=").path_join(name.validate_filename() + ".png"))
 
 
 ## 3: a wooden spear strikes a zombie a knight's move off at its square.
@@ -288,22 +517,24 @@ func _teleport(sq: Vector3i) -> bool:
 	return there.call()
 
 
-## The terrain id on `p` in the current snapshot, -1 when it isn't in it.
-func _ter_at(p: Vector3i) -> int:
+## The terrain id (`furn`: the furniture id) on `p` in the current snapshot, -1 when it isn't in it.
+func _ter_at(p: Vector3i, furn := false) -> int:
 	var sm: Snapshot.Submap = _main.world.snapshot.submaps.get(CddaCoords.ms_to_sm(p))
 	if sm == null:
 		return -1
 	var l := CddaCoords.ms_to_local(p)
 	var i := l.y * CddaCoords.SEEX + l.x
-	return sm.ter[i] if i >= 0 and i < sm.ter.size() else -1
+	var ids := sm.furn if furn else sm.ter
+	return ids[i] if i >= 0 and i < ids.size() else -1
 
 
-## The nearest square on `near`'s level within `r` squares (Chebyshev) whose terrain is `ter`, null when none.
-func _ter_near(ter: int, near: Vector3i, r: int) -> Variant:
+## The nearest square on `near`'s level within `r` squares (Chebyshev) whose terrain (`furn`: furniture) is `ter`,
+## null when none.
+func _ter_near(ter: int, near: Vector3i, r: int, furn := false) -> Variant:
 	for n in range(1, r + 1):
 		for dy in range(-n, n + 1):
 			for dx in range(-n, n + 1):
-				if maxi(absi(dx), absi(dy)) == n and _ter_at(near + Vector3i(dx, dy, 0)) == ter:
+				if maxi(absi(dx), absi(dy)) == n and _ter_at(near + Vector3i(dx, dy, 0), furn) == ter:
 					return near + Vector3i(dx, dy, 0)
 	return null
 
