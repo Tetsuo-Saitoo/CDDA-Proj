@@ -1,0 +1,59 @@
+class_name HandButtons
+extends RefCounted
+## Mouse = two hands, slice 2 (user, 2026-11-27; PLAN.md E6; the coordinator's OK, 2026-11-30): in the views that
+## capture the mouse (CursorMode.CAPTURE_VIEWS) the `hand_left` (LMB) and `hand_right` (RMB) actions are the left
+## and right hand (main or off by HudSettings.hand_for), by what that hand holds and what is under the crosshair
+## (main.gd _hand_plan), first that fits:
+## - a gun wielded: AIM_BUTTON held aims (CDDA's fire targeting), aiming's click fires, letting go cancels;
+## - a creature in reach: struck with what the hand holds, or punched (a crowbar is a tool and a weapon);
+## - a tool or container (USE_CATEGORIES): CDDA's examine of the square you face (USE_ACTION by queue_action_at:
+##   CDDA's own menus and prompts, nothing starts without them; not E's fp3d_use, which fills, pours and siphons
+##   at once);
+## - empty: an item, door or drawer is grabbed while held (a quick click takes an item into the pack);
+## - else stairs under the crosshair are taken; else nothing.
+## A hand button never smashes and never swings at the square you face (click_strike): that stays on keys 1 / 2
+## (hand_off / hand_main). The other views keep LMB / RMB as click / look. The defaults are here, for the user to
+## change; slice 2b (an item in each hand at once) is still to come.
+
+const LEFT := &"hand_left"
+const RIGHT := &"hand_right"
+## The button that aims a wielded gun while held (the left one fires: aiming's click).
+const AIM_BUTTON := RIGHT
+## CDDA item categories that a click uses on what you face (no creature in reach).
+const USE_CATEGORIES: Array[String] = ["tools", "container"]
+## What such a click asks CDDA for, at the square you face (LiveSession.queue_action_at).
+const USE_ACTION := "examine"
+
+
+## What a hand holding an item of `def` (null: nothing) does with a click: "empty", "gun", "use" or "strike".
+static func kind_of(def: IdTables.Def) -> String:
+	if def == null:
+		return "empty"
+	if def.gun != "":
+		return "gun"
+	if def.category in USE_CATEGORIES:
+		return "use"
+	return "strike"
+
+
+## A press of `button`: "aim", "use", "strike", "grab" (else stairs) or "stairs" (only stairs, if any). `kind`: what
+## that hand holds (kind_of); `gun_wielded`: a gun in the main hand; `creature`: an aimed strike would reach a
+## creature under the crosshair (click_strike not "").
+static func plan(button: StringName, kind: String, gun_wielded: bool, creature: bool) -> String:
+	if button == AIM_BUTTON and gun_wielded:
+		return "aim"
+	if creature:
+		return "strike"
+	if kind == "use":
+		return "use"
+	return "grab" if kind == "empty" else "stairs"
+
+
+## A strike key's action (AimController.strike_action for `hand`) kept only when it is aimed at a creature: a
+## smash (SMASH_AT, its square dropped from `aim`) or a plain strike the way you face is "".
+static func click_strike(aim: AimController, act: String, hand: String) -> String:
+	if act == AimController.AT_ACTION or act.begins_with("fp3d_attack_%s_aim_" % hand):
+		return act
+	if act == AimController.SMASH_AT and aim != null:
+		aim.smash_square = null
+	return ""

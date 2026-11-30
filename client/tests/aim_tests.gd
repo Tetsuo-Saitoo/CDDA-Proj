@@ -894,6 +894,14 @@ func _test_smash(aim: AimController, world: WorldView, cam: Camera3D, eye: Vecto
 	_check.call(taken == side and again == null and junk_sq == null and S.cdda_action(S.SMASH_AT) == "smash"
 			and S.cdda_action(S.AT_ACTION) == S.AT_ACTION and S.cdda_action("smash") == "smash",
 			"smash: its square is taken once and the action goes to CDDA as smash")
+	# HandButtons: a mouse hand's click at the same furniture smashes nothing (keys 1 / 2 above still do)
+	var click_act := HandButtons.click_strike(aim, aim.strike_action("main", cam, aim.aim_point(cam, Vector2.ZERO, true),
+			true, me, "LEFT"), "main")
+	var click_sq: Variant = aim.strike_square(S.SMASH_AT)
+	_check.call(click_act == "" and click_sq == null and HandButtons.plan(HandButtons.LEFT, "strike", false, false) == "stairs"
+			and HandButtons.plan(HandButtons.RIGHT, "empty", false, false) == "grab",
+			"hands: a click at furniture next to you with no creature smashes nothing, its square dropped; a weapon "
+			+ "then only takes stairs, an empty hand grabs (%s %s)" % [click_act, click_sq])
 	# two squares off: out of a smash's reach (CDDA smashes only next to you)
 	set_furn.call(side, 0)
 	set_furn.call(two, 1)
@@ -910,6 +918,12 @@ func _test_smash(aim: AimController, world: WorldView, cam: Camera3D, eye: Vecto
 			and floor_act == "fp3d_attack_main_LEFT" and aim.smash_square == null,
 			"smash: furniture two squares off or a bare floor: a plain strike, no smash (%s %s %s %s)"
 			% [far, far_act, on_floor, floor_act])
+	_check.call(HandButtons.click_strike(aim, floor_act, "main") == "" and HandButtons.click_strike(aim, far_act, "main") == ""
+			and HandButtons.click_strike(aim, "fp3d_attack_main_aim_LEFT", "main") == "fp3d_attack_main_aim_LEFT"
+			and HandButtons.click_strike(aim, S.AT_ACTION, "main") == S.AT_ACTION
+			and HandButtons.click_strike(aim, "fp3d_attack_off_aim_LEFT", "main") == "",
+			"hands: a click at a bare floor or farther furniture swings at nothing (keys 1 / 2: the square you face); "
+			+ "an aimed strike at a creature or a reach strike goes")
 	set_furn.call(side, 1)
 	var ray := aim.look_ray
 	var junk := [aim.smash_at(Vector3(NAN, 0, 0), Vector3.FORWARD, me), aim.smash_at(eye, Vector3.ZERO, me),

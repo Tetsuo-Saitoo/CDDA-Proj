@@ -1,5 +1,6 @@
 # WORKLOG
 
+- 2026-11-30 — Mouse slice 2a: in first person LMB / RMB are the left / right hand (HandButtons): strike or punch a creature, hold to grab or carry, a tool or container used as E, a wielded gun aimed with RMB held and fired with LMB; a click never smashes (keys 1 / 2 still do).
 - 2026-11-30 — Mouse slice 1 checked on a real screen (menu_live_test windowed, every drawn frame): menu, loading, first person and Tab / P / M / F1 right, no flicker. Fixed: the mouse was captured while the world loads; the first hint still said hold RMB to look.
 - 2026-11-29 — Mouse slice 1: first person keeps the mouse captured (a dot at the centre); Space held shows the cursor (F1 option: toggle); menus, prompts and the Tab view show it by themselves.
 - 2026-11-30 — Ceilings from below (lead-world, tester's report): in a basement or underground, walls, windows, stairs and ramps on the level above were holes in the ceiling (they draw no floor), so the level above showed through. TerrainMesher closes the ceiling under them where the square below is open; nothing over solid ground. Undersides lie 5 mm under their floor, so a furniture model's feet in the floor's plane no longer show through. world_tests checks and three render_check basement views.

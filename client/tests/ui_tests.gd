@@ -32,6 +32,7 @@ func run(root: Node, check: Callable) -> void:
 	_test_game_over(root)
 	_test_options()
 	_test_cursor_mode()
+	_test_hand_buttons()
 	_test_hints()
 	_test_hints_vr()
 	_test_busy_note()
@@ -1557,6 +1558,40 @@ func _settings_forms(hints_path: String, hotbar_path: String, hud_path: String) 
 ## key held shows the cursor and letting go captures it; anything open shows it and its closing captures again; the
 ## other views keep the free cursor and capture only while `look` is held; the toggle; the key its own rebindable
 ## action (Space, which the outside view's fly up shares); F1's box saves the toggle, a bad file leaves it off.
+## HandButtons (mouse slice 2): what a hand holds decides a click; the right button aims a wielded gun; a tool's
+## click is CDDA's examine; the buttons' defaults are click's and look's (other views), keys 1 / 2 stay strikes.
+func _test_hand_buttons() -> void:
+	var gun := IdTables.Def.new()
+	gun.gun = "rifle"
+	var tool := IdTables.Def.new()
+	tool.category = "tools"
+	var box := IdTables.Def.new()
+	box.category = "container"
+	var knife := IdTables.Def.new()
+	knife.category = "weapons"
+	var kinds := [HandButtons.kind_of(null), HandButtons.kind_of(gun), HandButtons.kind_of(tool),
+			HandButtons.kind_of(box), HandButtons.kind_of(knife)]
+	_check.call(kinds == ["empty", "gun", "use", "use", "strike"],
+			"hands: nothing, a gun, a tool, a container, a weapon (%s)" % [kinds])
+	var L := HandButtons.LEFT
+	var R := HandButtons.RIGHT
+	var plans := [HandButtons.plan(R, "empty", true, true), HandButtons.plan(L, "empty", true, false),
+			HandButtons.plan(L, "use", false, true), HandButtons.plan(R, "use", false, false),
+			HandButtons.plan(L, "empty", false, true), HandButtons.plan(R, "strike", false, true),
+			HandButtons.plan(R, "strike", false, false), HandButtons.plan(L, "gun", false, false)]
+	_check.call(plans == ["aim", "grab", "strike", "use", "strike", "strike", "stairs", "stairs"],
+			"hands: a gun wielded, the right button aims (the left grabs); a creature in reach is struck with "
+			+ "anything (a tool too) or punched; else a tool is used; with none, a weapon only takes stairs (%s)" % [plans])
+	var text := func(a: StringName) -> String:
+		var d := InputActions.defaults(a)
+		return InputActions.event_text(d[0]) if d.size() == 1 else "%d keys" % d.size()
+	_check.call(HandButtons.USE_ACTION == "examine" and text.call(L) == text.call(&"click")
+			and text.call(R) == text.call(&"look") and text.call(&"hand_off") == "1" and text.call(&"hand_main") == "2"
+			and HandButtons.AIM_BUTTON == R and InputActions.info(L)[1] == "Act",
+			"hands: a tool's click is CDDA's examine (its own prompts, never E's fill / pour / siphon); LMB / RMB "
+			+ "by default (click / look in the other views); keys 1 / 2 still strike")
+
+
 func _test_cursor_mode() -> void:
 	const C := Input.MOUSE_MODE_CAPTURED
 	const V := Input.MOUSE_MODE_VISIBLE

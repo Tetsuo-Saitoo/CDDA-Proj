@@ -70,6 +70,7 @@ var cook: VrCook
 var cook_hover := {}         # the "+" line under the pointer (VrCook.line_on_ray), {} if none
 var _cook_ray: Array = []    # the ray that found it; E presses along it
 var _tray_mouse := -1        # the mouse mode before the tray opened; -1 while it is shut
+var _button := &"click"      # the action whose press grabbed what is held: its release lets go
 var _reach_fn := Callable()  # what this controller gave hands.picker.reach
 var carry_m := 0.8           # how far in front of the camera a carried item floats
 var drop := {}               # carrying: what letting go does now (Hands.drop_on_ray)
@@ -226,8 +227,9 @@ func _set_hover(h: Grabbable) -> void:
 		h.set_highlight(true)
 
 
-## Press on a leaf or an item grabs it, motion drags a leaf, release lets go; true when the event was used.
-func handle_event(event: InputEvent, cam: Camera3D, pt: Vector2) -> bool:
+## Press on a leaf or an item grabs it, motion drags a leaf, release lets go; true when the event was used. `press`:
+## the action that grabs (click; in first person a hand button, HandButtons); its release lets go.
+func handle_event(event: InputEvent, cam: Camera3D, pt: Vector2, press := &"click") -> bool:
 	if grabbed != null and not is_instance_valid(grabbed):
 		grabbed = null
 	if carrying():
@@ -236,12 +238,13 @@ func handle_event(event: InputEvent, cam: Camera3D, pt: Vector2) -> bool:
 		if event is InputEventMouseMotion and cam != null:
 			grabbed.drag_mouse((event as InputEventMouseMotion).relative, cam.global_basis)
 			return true
-		if event.is_action_released(&"click"):
+		if event.is_action_released(_button):
 			release()
 			return true
 		return false
-	if not InputActions.pressed(event, &"click"):
+	if not InputActions.pressed(event, press):
 		return false
+	_button = press
 	if hands != null:
 		if cam == null:
 			return false
@@ -273,7 +276,7 @@ func _carry_event(event: InputEvent, cam: Camera3D, pt: Vector2) -> bool:
 		if _motion.size() > MAX_MOTION:
 			_motion.pop_front()
 		return false
-	if event.is_action_released(&"click"):
+	if event.is_action_released(_button):
 		var sq: Variant = throw_square(cam, pt) if flick_speed(now) >= FLICK_PX_S else null
 		var quick := _press_ms >= 0 and now - _press_ms <= CLICK_MS and _moved_px() < CLICK_PX
 		_motion.clear()
@@ -305,7 +308,7 @@ func _carry_event(event: InputEvent, cam: Camera3D, pt: Vector2) -> bool:
 			and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
 		hands.cancel("mouse")
 		drop = {}
-	elif not InputActions.pressed(event, &"click"):
+	elif not InputActions.pressed(event, _button):
 		return false
 	return true
 
