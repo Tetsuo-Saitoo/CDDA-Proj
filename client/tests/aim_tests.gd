@@ -68,6 +68,19 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	ui.clear()
 	aim.update(cam, false)
 	_check.call(not aim.crosshair.visible and not aim.on_fire(cam, centre, true), "aim: no request, no crosshair, fire unused")
+	var fp0 := aim.first_person
+	aim.first_person = true
+	aim.update(cam, true)
+	var dotted := aim.crosshair.visible and aim.crosshair.dot and not aim.crosshair.show_cross
+	aim.update(cam, false)
+	var free_none := not aim.crosshair.visible and not aim.crosshair.dot
+	aim.first_person = false
+	aim.update(cam, true)
+	var outside_none := not aim.crosshair.visible
+	aim.first_person = fp0
+	aim.update(cam, false)
+	_check.call(dotted and free_none and outside_none,
+			"aim: no request, first person with the captured mouse (CursorMode) shows a dot at the centre; a free mouse or another view, nothing")
 	_check.call(TargetRequestWidget.is_attack_mode("throw") and not TargetRequestWidget.is_attack_mode("look"),
 			"aim: throw is an attack mode, look isn't")
 	_check.call(InputActions.info(&"aim_fire").size() == 4, "aim: aim_fire is a bindable action")

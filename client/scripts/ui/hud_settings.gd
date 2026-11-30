@@ -98,6 +98,10 @@ var weather_quality := WeatherView.HIGH
 enum { MENU_HOLD, MENU_CLICK, MENU_LIST }
 const MENU_NAMES := ["E: wheel (hold)", "E: wheel (click)", "E: list"]
 var context_menu := MENU_HOLD
+## In first person the mouse looks around and the cursor key (`cursor`, Space) shows the cursor while held
+## (CursorMode); true: a press shows it and the next hides it. Off unless turned on; saved as [controls]
+## cursor_toggle, anything but a real bool leaves it off.
+var cursor_toggle := false
 ## G7: the game's loudness, 0 (silent) .. 1 (as made), on the Master bus where every sound plays. Saved as [sound]
 ## volume, clamped like the other numbers.
 const VOLUMES := Vector2(0.0, 1.0)
@@ -261,6 +265,8 @@ func load_file(path := FILE) -> String:
 	weather_quality = clampi(wq, WeatherView.MINIMAL, WeatherView.HIGH) if wq is int else WeatherView.HIGH
 	var cm: Variant = cfg.get_value("controls", "context_menu", MENU_HOLD)
 	context_menu = clampi(cm, MENU_HOLD, MENU_LIST) if cm is int else MENU_HOLD
+	var ct: Variant = cfg.get_value("controls", "cursor_toggle", false)
+	cursor_toggle = ct if ct is bool else false
 	volume = clamp_to(cfg.get_value("sound", "volume", 1.0), VOLUMES, 1.0)
 	ambience_volume = clamp_to(cfg.get_value("sound", "ambience", 1.0), VOLUMES, 1.0)
 	eyes.clear()
@@ -306,6 +312,7 @@ func save_file(path := FILE) -> Error:
 	cfg.set_value("display", "ui_scale", snappedf(clamp_to(ui_scale, UI_SCALES, 1.0), 0.01))
 	cfg.set_value("weather", "quality", clampi(weather_quality, WeatherView.MINIMAL, WeatherView.HIGH))
 	cfg.set_value("controls", "context_menu", clampi(context_menu, MENU_HOLD, MENU_LIST))
+	cfg.set_value("controls", "cursor_toggle", cursor_toggle == true)
 	cfg.set_value("sound", "volume", snappedf(clamp_to(volume, VOLUMES, 1.0), 0.01))
 	cfg.set_value("sound", "ambience", snappedf(clamp_to(ambience_volume, VOLUMES, 1.0), 0.01))
 	for id: String in EYE_FEATURES:

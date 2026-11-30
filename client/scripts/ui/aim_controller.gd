@@ -176,7 +176,9 @@ func aim_point(cam: Camera3D, mouse: Vector2, captured: bool) -> Vector2:
 func update(cam: Camera3D, captured: bool) -> void:
 	var t := request_ui.target_widget()
 	crosshair.show_cross = t != null
-	crosshair.visible = first_person and not _top() and (t != null or crosshair.marking() or crosshair.noting())
+	crosshair.dot = captured and t == null   # the mouse looks around (CursorMode): a dot where you point
+	crosshair.visible = first_person and not _top() and (t != null or crosshair.dot or crosshair.marking()
+			or crosshair.noting())
 	crosshair.aiming = captured
 	shown_dispersion = dispersion if t != null and t.mode == "fire" else 0.0
 	var spread := 0.0
@@ -772,6 +774,12 @@ class Crosshair:
 			if v != show_cross:
 				show_cross = v
 				queue_redraw()
+	## A small dot at the centre, when the cross isn't drawn (the captured mouse's pointer).
+	var dot := false:
+		set(v):
+			if v != dot:
+				dot = v
+				queue_redraw()
 	var hit_left := 0.0           # seconds the hit marker still shows
 	var hit_color := HIT_WHITE
 	var hit_scale := 1.0          # 1, or HEAD_SCALE for the head / eyes
@@ -859,6 +867,9 @@ class Crosshair:
 			if spread_px > gap:
 				draw_arc(c, spread_px, 0.0, TAU, 64, Color(0, 0, 0, 0.35), 3.0, true)
 				draw_arc(c, spread_px, 0.0, TAU, 64, Color(col, 0.6), 1.2, true)
+		elif dot:
+			draw_circle(c, 3.0, Color(0, 0, 0, 0.5))
+			draw_circle(c, 1.75, Color(1, 1, 1, 0.85))
 		if hit_left > 0.0:
 			var a := clampf(hit_left / HIT_FADE_S, 0.0, 1.0)
 			var r0 := 7.0 * hit_scale

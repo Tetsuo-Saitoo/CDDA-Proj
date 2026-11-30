@@ -71,6 +71,8 @@ var aim: AimController           # FPS aiming for target requests: crosshair, 3D
 var grab: GrabController         # doors dragged with the mouse (E6), hover outline, hand pointer
 var item_actions: ItemActions     # one-item take / put / drop for mouse and VR hands (E6 / L2 / L8)
 var hands: Hands                  # the hands (mouse, VR controllers): targets, holding, letting go
+var cursor := CursorMode.new()    # the flat screen's mouse mode: captured in first person, the cursor on demand
+var _window_focused := true   # false while the game window has lost focus: the cursor is freed
 var world_collision: WorldCollision   # E2 item physics: floor / wall / furniture boxes near the player
 var item_bodies: ItemBodies           # E2 item physics: the items near the player as physics bodies
 var item_placer: ItemPlacer           # E2 item physics: tells CDDA where a body came to rest (live game)
@@ -2043,6 +2045,7 @@ const WHEEL_WAIT_MS := 1500   # E on an object: CDDA's menu arriving this soon a
 ## fullscreen on the window (not with the headset, which sets its own, nor for a screenshot or headless).
 func _apply_options() -> void:
 	var o := hud_settings
+	cursor.toggle = o.cursor_toggle
 	if view_cam != null:
 		view_cam.top_up = o.top_up if o.top_up in ViewCamera.TOP_UPS else "heading"
 	_apply_clock()   # the F1 Time row
@@ -2385,6 +2388,34 @@ func _setup_back_out() -> void:
 				return true)
 
 
+## The flat screen's mouse mode this frame (CursorMode): captured in first person unless the cursor key or
+## something open (_cursor_ui) wants the cursor.
+## Aiming and E's wheel take the captured mouse, and the cursor key is theirs there (Space: check a square). `tap`:
+## only _process passes the key's press, so a call from _notification in the same frame doesn't count it twice.
+func _apply_cursor(tap := false) -> void:
+	var full := _cursor_screen()
+	var own := not request_ui.takes_captured()
+	var m := cursor.want(view_mode, full or _cursor_panel(), Input.is_action_pressed(&"look") and not full,
+			own and Input.is_action_pressed(&"cursor"), own and tap)
+	if Input.mouse_mode != m:
+		Input.mouse_mode = m
+
+
+## Something open over the whole view that needs the mouse cursor (looking around stays off): the title or F1 menu,
+## the Tab view, the character screen, the map, vehicle work. A window without focus gets the cursor back too.
+func _cursor_screen() -> bool:
+	return not _window_focused or main_menu != null or key_menu.visible or inspect.visible or character.visible \
+			or work_view.visible or map_view.visible
+
+
+## Something open in the view that needs the cursor, past which holding `look` still looks around: the vise, the
+## loot tray, the teleport cheat's pick, a prompt (but aiming and the wheel take the captured mouse:
+## RequestUI.takes_captured; with eye-tracked menus they keep the cursor the eyes move, EyeMenus).
+func _cursor_panel() -> bool:
+	return vise_bench.visible or grab.tray_open() or tele_pick.picking or (request_ui.visible
+			and (not request_ui.takes_captured() or hud_settings.eye_on("menus")))
+
+
 ## A look is showing (its panel text, the line to what was looked at, or the teleport marker).
 func _look_open() -> bool:
 	return (look_panel != null and not look_panel.text.is_empty()) or _look_line != null or _look_marker != null
@@ -2470,6 +2501,8 @@ func _demo_tick() -> void:
 
 
 func _process(_delta: float) -> void:
+	if vr == null:
+		_apply_cursor(Input.is_action_just_pressed(&"cursor"))
 	var typing := request_ui.wants_text_input() or key_menu.visible or inspect.visible \
 			or grab.tray_open() or map_view.visible   # no camera or walking
 	camera.set_process(vr == null and not first_person and not typing)
@@ -2647,8 +2680,10 @@ func _help() -> String:
 	var steps := _keys([&"step_forward", &"step_left", &"step_back", &"step_right"])
 	var lv := "%s %s" % [k.call(&"level_down"), k.call(&"level_up")]
 	var cut := "%s/%s" % [k.call(&"cutaway_up"), k.call(&"cutaway_down")]
-	var out := "%s look  %s look at (again: close)  %s take, hold on a door and drag to open, hold on an item to carry it (wheel: nearer / farther)  %s take it  " % [
-			k.call(&"look"), k.call(&"look_at"), k.call(&"click"), k.call(&"use_held")]
+	var looks: String = ("mouse looks  %s cursor" % k.call(&"cursor")) if _fp_active() and CursorMode.captures(view_mode) \
+			else ("%s look" % k.call(&"look"))   # CursorMode: first person keeps the mouse captured
+	var out := "%s  %s look at (again: close)  %s take, hold on a door and drag to open, hold on an item to carry it (wheel: nearer / farther)  %s take it  " % [
+			looks, k.call(&"look_at"), k.call(&"click"), k.call(&"use_held")]
 	if _fp_active():
 		out += "%s inventory  " % k.call(&"inspect")
 	if live != null and _fp_active():
@@ -2859,6 +2894,10 @@ func _screenshot_and_quit(path: String) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and (vr != null or live != null):
 		_save_and_quit()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		_window_focused = what == NOTIFICATION_APPLICATION_FOCUS_IN   # out: the cursor is freed (_cursor_ui)
+		if vr == null and is_node_ready():
+			_apply_cursor()
 
 
 ## VR quits through here. Once a session has drawn frames, the engine's teardown crashes inside SteamVR on

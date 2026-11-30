@@ -220,10 +220,9 @@ func shift(d: Vector3) -> void:
 	target += d
 
 
+## The mouse looks while it is captured; main.gd picks the mode each frame (CursorMode).
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action("look"):
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if event.is_pressed() else Input.MOUSE_MODE_VISIBLE
-	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		look((event as InputEventMouseMotion).relative)
 
 

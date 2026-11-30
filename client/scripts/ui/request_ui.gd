@@ -292,6 +292,12 @@ func target_widget() -> TargetRequestWidget:
 	return t if t != null and not t.done else null
 
 
+## The showing request works with the captured mouse (CursorMode keeps it captured): aiming at a target (the
+## crosshair) or E's wheel (the mouse's moves pick a slot).
+func takes_captured() -> bool:
+	return is_showing() and (widget is TargetRequestWidget or widget is RadialRequestWidget)
+
+
 func _input(event: InputEvent) -> void:
 	if visible and not is_held() and handle_input(event) and get_viewport() != null:
 		get_viewport().set_input_as_handled()

@@ -44,7 +44,10 @@ const ACTIONS := [
 	[&"cdda_run", "Move", "run on / off (live; uses stamina)", ["CapsLock", "pad:7"]],
 	[&"cdda_crouch", "Move", "crouch on / off (live)", ["B", "pad:8"]],
 	[&"cheat_teleport", "Move", "cheat: teleport to the square under the crosshair, past creatures; with a look open (look at): to its marker (live, cheats allowed)", ["J"]],
-	[&"look", "View", "hold: mouse look", ["mouse:2"]],
+	[&"look", "View", "hold: mouse look (first person and over the shoulder look all the time)", ["mouse:2"]],
+	# CursorMode: Space is also fly_up, which only the outside view reads
+	[&"cursor", "View", "first person: hold to show the mouse cursor (F1 > Options: or press to show / hide it)",
+			["Space"]],
 	[&"look_up", "View", "look up", ["axis:3-"]],
 	[&"look_down", "View", "look down", ["axis:3+"]],
 	[&"look_left", "View", "look left", ["axis:2-"]],

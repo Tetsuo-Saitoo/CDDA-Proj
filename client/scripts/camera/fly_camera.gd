@@ -26,17 +26,16 @@ func look_from(from: Vector3, target: Vector3) -> void:
 	rotation = Vector3(_pitch, _yaw, 0)
 
 
+## The mouse looks while it is captured (holding `look`: main.gd's CursorMode); the wheel sets the speed.
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.is_action(&"look"):
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if mb.pressed else Input.MOUSE_MODE_VISIBLE
+			return
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			speed = minf(speed * 1.25, 200.0)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			speed = maxf(speed / 1.25, 1.0)
-	elif event is InputEventKey and event.is_action(&"look"):
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if event.is_pressed() else Input.MOUSE_MODE_VISIBLE
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		look((event as InputEventMouseMotion).relative)
 
