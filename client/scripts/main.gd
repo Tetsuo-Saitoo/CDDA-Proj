@@ -2402,10 +2402,11 @@ func _apply_cursor(tap := false) -> void:
 
 
 ## Something open over the whole view that needs the mouse cursor (looking around stays off): the title or F1 menu,
-## the Tab view, the character screen, the map, vehicle work. A window without focus gets the cursor back too.
+## the Tab view, the character screen, the map, vehicle work; a live game still loading (no world yet). A window
+## without focus gets the cursor back too.
 func _cursor_screen() -> bool:
 	return not _window_focused or main_menu != null or key_menu.visible or inspect.visible or character.visible \
-			or work_view.visible or map_view.visible
+			or work_view.visible or map_view.visible or (live != null and world.snapshot == null)
 
 
 ## Something open in the view that needs the cursor, past which holding `look` still looks around: the vise, the
