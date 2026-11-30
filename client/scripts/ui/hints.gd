@@ -15,7 +15,8 @@ const MAX_FILE_BYTES := 8 << 10
 const SHOW_S := 14.0
 const MAX_QUEUE := 8
 const TEXTS := {
-	"start": "Hold {look} and move the mouse to look around; {step_forward} {step_left} {step_back} {step_right} or "
+	"start": "Move the mouse to look around; {cursor} shows the cursor (top-down and outside: hold {look} to look). "
+			+ "{step_forward} {step_left} {step_back} {step_right} or "
 			+ "the number pad take a step. {use_held} takes or uses what you look at, {inspect} shows your things and "
 			+ "the ground, {character} your character. F1: keys and options.",
 	"inspect": "Drag items between your hands, your bags and the ground. Select one and press {hotbar_1} to "

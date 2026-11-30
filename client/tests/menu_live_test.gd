@@ -24,6 +24,8 @@ var _live: LiveSession
 var _user_dir := ""
 var _done := {}       # op id -> error ("" = done), from LiveSession.range_done
 var _answered := 0
+var _phase := ""      # on a real screen: what the frames drawn now show (_watch_mouse)
+var _drawn: Array = []   # on a real screen: [phase, Input.mouse_mode, something open wants the cursor] per drawn frame
 
 
 func _initialize() -> void:
@@ -59,11 +61,14 @@ func _run() -> void:
 		_finish()
 		return
 	await _start_main()
+	_watch_mouse()
 	var menu := _main.main_menu
 	_check(menu != null, "the main menu shows")
 	if menu == null:
 		_finish()
 		return
+	_phase = "menu"
+	await _shot("menu")
 	menu.show_page("new")
 	menu._world_edit.text = WORLD
 	menu._custom.button_pressed = false   # a random character
@@ -71,6 +76,8 @@ func _run() -> void:
 	var start := _find_button(menu, "Start")
 	start.pressed.emit()
 	_check(_main.main_menu == null, "Start starts a new game in %s (%s)" % [WORLD, _live.error])
+	_phase = "loading"
+	await _shot("loading")
 	var t0 := Time.get_ticks_msec()
 	var up := await _until(func() -> bool: return _live.state == "running" and _main.world.snapshot != null, BOOT_TIMEOUT_MS)
 	_check(up, "the game runs (%.0f s, state %s %s)" % [(Time.get_ticks_msec() - t0) / 1000.0, _live.state, _live.error])
@@ -84,6 +91,9 @@ func _run() -> void:
 		_check(_live.clock().get("real_time") == false and _main.world.snapshot.turn == turn0,
 				"a new game is in turns: nothing passes in 2.5 s with no input (%d turns)" % (_main.world.snapshot.turn - turn0))
 
+	_phase = "game"
+	await _shot("game")
+	await _views_mouse()
 	_main.key_menu.cheats_forced = true
 	_main._sync_cheats_allowed()
 	_check(_live.can_teleport(), "cheats allowed: teleport can be asked for")
@@ -382,7 +392,78 @@ func _has_clock() -> bool:
 	return InputMap.has_action(&"real_time_toggle") and _live.has_method("set_real_time")
 
 
-## Presses the first key bound to `action` (F1 defaults) in the window; false when it has none.
+## On a real screen (not headless; lead-qa, 2026-11-30): the mouse mode each frame is drawn with, and whether
+## something open wants the cursor then (main.gd _cursor_screen / _cursor_panel) or the world is still loading.
+func _watch_mouse() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	RenderingServer.frame_pre_draw.connect(func() -> void:
+		if _phase != "" and is_instance_valid(_main) and _main.is_inside_tree():
+			_drawn.append([_phase, Input.mouse_mode, _main._cursor_screen() or _main._cursor_panel(),
+					_main.world.snapshot == null, _main.view_mode]))
+
+
+## A few frames on, the game's own viewport saved as <phase>.png in --shots=<an existing folder> (real screen only).
+func _shot(name: String) -> void:
+	for i in 6:
+		await process_frame
+	if DisplayServer.get_name() == "headless":
+		return
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shots=") and DirAccess.dir_exists_absolute(a.trim_prefix("--shots=")):
+			var img := root.get_texture().get_image()
+			if img != null:
+				img.save_png(a.trim_prefix("--shots=").path_join(name.validate_filename() + ".png"))
+
+
+## Real screen: Tab, P, M and F1 opened and closed in first person, one at a time; every drawn frame's mouse mode
+## must match: the cursor with one open, captured with none (no flicker of the views' own mouse saves).
+func _views_mouse() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var view0: String = _main.view_mode
+	_main._set_view("first")
+	_phase = "views"
+	for a: StringName in [&"inspect", &"character", &"map", &"menu"]:
+		if a == &"menu":
+			var f1 := InputEventKey.new()
+			f1.keycode = InputActions.MENU_KEY
+			f1.physical_keycode = InputActions.MENU_KEY
+			f1.pressed = true
+			root.push_input(f1)
+		elif not _press(a):
+			continue
+		await _shot("open_" + a)
+		var esc := InputEventKey.new()
+		esc.keycode = KEY_ESCAPE
+		esc.physical_keycode = KEY_ESCAPE
+		esc.pressed = true
+		root.push_input(esc)
+		for i in 6:
+			await process_frame
+		if a != &"menu" and _main.key_menu.visible:
+			_main.key_menu.close()   # Esc with the view already shut opened the menu: not this check's business
+	_phase = ""
+	_main._set_view("outside" if view0 in CursorMode.CAPTURE_VIEWS else view0)   # the rest leaves the mouse free
+	var bad := []
+	var counts := {}
+	var open_was := true
+	for f: Array in _drawn:
+		counts[f[0]] = int(counts.get(f[0], 0)) + 1
+		if f[3]:
+			counts["no world"] = int(counts.get("no world", 0)) + 1
+		var open: bool = f[2] or f[0] == "menu"
+		var want := Input.MOUSE_MODE_VISIBLE if open else Input.MOUSE_MODE_CAPTURED
+		var late: bool = want == Input.MOUSE_MODE_CAPTURED and open_was   # what closed after main's frame: next frame
+		open_was = open
+		if not open and not CursorMode.captures(f[4]):
+			continue   # a free view: the cursor key and RMB decide, not checked here
+		if f[1] != want and not late:
+			bad.append(f)
+	_check(bad.is_empty() and counts.get("menu", 0) > 0 and counts.get("no world", 0) > 0
+			and counts.get("views", 0) > 0,
+			"real screen: every drawn frame has the right mouse mode: the menu and loading show the cursor, first person "
+			+ "captures, Tab / P / M / F1 show it while open, no flicker (frames %s, wrong %s)" % [counts, bad.slice(0, 8)])
 func _press(action: StringName) -> bool:
 	for e in InputActions.slots(action):
 		if e is InputEventKey:
