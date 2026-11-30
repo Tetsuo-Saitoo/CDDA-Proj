@@ -507,7 +507,7 @@ func _test_water(data: Variant, tables: IdTables) -> void:
 		var nrm: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 		for t in range(0, v.size(), 3):
 			var c := (v[t] + v[t + 1] + v[t + 2]) / 3.0
-			ok = ok and is_equal_approx(c.y, TerrainMesher.WATER_Y)
+			ok = ok and is_equal_approx(c.y + (TerrainMesher.CEILING_DROP if nrm[t].y < -0.5 else 0.0), TerrainMesher.WATER_Y)   # its underside just under it
 			if nrm[t].y > 0.5:
 				squares[Vector2i(floori(c.x), floori(c.z))] = col[t]
 	var ground_over := false   # the ground surface draws nothing on the water's squares
@@ -519,6 +519,8 @@ func _test_water(data: Variant, tables: IdTables) -> void:
 		var gn: PackedVector3Array = garr[Mesh.ARRAY_NORMAL]
 		for t in range(0, gv.size(), 3):
 			var c := (gv[t] + gv[t + 1] + gv[t + 2]) / 3.0
+			if gn[t].y < -0.5:
+				continue   # the ground's underside (the ceiling seen from below), just under it
 			if c.y < -0.001:
 				var side := Vector2i(roundi(c.x * 2.0), roundi(c.z * 2.0))
 				banks[side] = Vector2i(roundi(gn[t].x), roundi(gn[t].z)) if gn[t].y > 0.5 else Vector2i.MAX
