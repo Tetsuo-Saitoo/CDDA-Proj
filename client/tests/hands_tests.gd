@@ -34,6 +34,7 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	_test_vr_refused()
 	_test_cancel()
 	_test_mouse(root)
+	_test_two_hands(root)
 	_test_move()
 	_test_door_names()
 	_test_freed_leaf()
@@ -316,6 +317,91 @@ func _test_mouse(root: Node) -> void:
 	cam.free()
 	ctl.free()
 	cook.free()
+
+
+## Mouse slice 2b (HandButtons): in first person each button's hand carries its own item. RMB carries the rock (put
+## down on S first), LMB then the bag; a hand that holds something takes no more; both float either side of the
+## crosshair (the left button's left); the wheel moves the one grabbed last; RMB's let-go puts only the rock down on
+## E (the same one-item CDDA move as one hand's: take, then drop); Esc puts the bag back; a refusal to the right hand
+## flashes too. Ends as it began: the rock carried, the bag on SE.
+func _test_two_hands(root: Node) -> void:
+	var ctl := GrabController.new(_world)
+	root.add_child(ctl)
+	ctl.reach = func() -> Variant: return P
+	ctl.hands = _hands
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	cam.make_current()
+	var mid := root.get_viewport().get_visible_rect().size / 2
+	var eye := _world.coords.ms_center_to_world(P) + Vector3(0, 1.6, 0)
+	var ms := [70000]
+	ctl.clock = func() -> int: return ms[0]
+	var rock := -1
+	for r in _hands.picker.carried():
+		if r.type == _it["rock"]:
+			rock = r.uid
+	_mock.drop_item(float(rock), float(_it["rock"]), S)
+	_bump()
+	var bag := _handle(SE, _it["bag_canvas"])
+	var press := func(idx: MouseButton, down: bool) -> InputEventMouseButton:
+		var b := InputEventMouseButton.new()
+		b.button_index = idx
+		b.pressed = down
+		return b
+	cam.look_at_from_position(eye, _mid(rock))
+	var r_took := ctl.handle_event(press.call(MOUSE_BUTTON_RIGHT, true), cam, mid, HandButtons.RIGHT)
+	_check.call(rock > 0 and r_took and _uid(_hands.holding("mouse_r")) == rock and _hands.holding("mouse").is_empty()
+			and ctl.holds(HandButtons.RIGHT) and not ctl.holds(HandButtons.LEFT),
+			"hands 2b: held RMB carries the rock in the right hand; the left one is still free")
+	cam.look_at_from_position(eye, _mid(bag))
+	var l_took := ctl.handle_event(press.call(MOUSE_BUTTON_LEFT, true), cam, mid, HandButtons.LEFT)
+	var again := ctl.handle_event(press.call(MOUSE_BUTTON_RIGHT, true), cam, mid, HandButtons.RIGHT)
+	_check.call(l_took and again and _uid(_hands.holding("mouse")) == bag and _uid(_hands.holding("mouse_r")) == rock
+			and ctl.carrying_hands().size() == 2, "hands 2b: then held LMB carries the bag too; RMB again takes no more")
+	cam.look_at_from_position(eye, _world.coords.ms_center_to_world(E) + Vector3(-0.3, 0.0, 0.3))
+	ctl.update(cam, mid, true, true)
+	var apart := cam.global_basis.x.dot(_hands.hand("mouse_r").xform.origin - _hands.hand("mouse").xform.origin)
+	_check.call(is_equal_approx(apart, 2.0 * HandButtons.CARRY_SIDE_M) and ctl.icon.mode == GrabController.GrabIcon.FIST,
+			"hands 2b: both carried, the left button's item floats left of the crosshair, the right one's right (%.2f m)" % apart)
+	var m_l: float = ctl._carries["mouse"].carry_m
+	var m_r: float = ctl._carries["mouse_r"].carry_m
+	var wheel := press.call(MOUSE_BUTTON_WHEEL_UP, true) as InputEventMouseButton
+	_check.call(ctl.handle_event(wheel, cam, mid) and ctl._carries["mouse"].carry_m > m_l
+			and ctl._carries["mouse_r"].carry_m == m_r, "hands 2b: the wheel moves the item grabbed last (the bag)")
+	ms[0] += GrabController.CLICK_MS + 50   # held a while: a carry, not a click
+	ctl.update(cam, mid, true, true)
+	_seen.clear()
+	_check.call(ctl.handle_event(press.call(MOUSE_BUTTON_RIGHT, false), cam, mid) and _hands.holding("mouse_r").is_empty()
+			and _handle_row(E, rock).size() > 0 and _seen == [["confirmed", "mouse_r", rock, ""]]
+			and _uid(_hands.holding("mouse")) == bag and ctl.carrying(),
+			"hands 2b: letting go of RMB puts the rock down (CDDA's take and drop), the bag still carried (%s)" % [_seen])
+	var esc := InputEventKey.new()
+	esc.physical_keycode = KEY_ESCAPE
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	_seen.clear()
+	_check.call(ctl.handle_event(esc, cam, mid) and not ctl.carrying() and _seen.is_empty()
+			and _handle(SE, _it["bag_canvas"]) == bag and _world.hidden_items.is_empty(), "hands 2b: Esc puts the bag back")
+	var g := Grabbable.new()   # a leaf held by RMB freed with its submap: that hand lets go, RMB works again
+	g.leaf = MeshInstance3D.new()
+	g.add_child(g.leaf)
+	root.add_child(g)
+	var leaf := {"kind": "door", "node": g, "item": null, "square": P, "point": Vector3.ZERO, "dist": 1.0, "name": "door"}
+	var held_leaf := _hands.grab("mouse_r", leaf)
+	ctl.grabbed = g
+	ctl._door_hand = "mouse_r"
+	var was_held := ctl.holds(HandButtons.RIGHT)
+	g.free()
+	ctl.update(cam, mid, true, true)
+	_check.call(held_leaf and was_held and not ctl.holds(HandButtons.RIGHT) and _hands.holding("mouse_r").is_empty()
+			and ctl.grabbed == null, "hands 2b: a leaf freed while RMB drags it: the right hand lets go, RMB is free again")
+	_hands.refused.emit("mouse_r", {}, "That's too heavy.")
+	ctl.update(cam, mid, true, true)
+	_check.call(ctl.icon.text == "That's too heavy." and ctl.icon.bad, "hands 2b: a refusal to the right hand flashes its reason")
+	_hands.take("mouse", _hands.find_near(_mid(rock), 0.05), "pack")   # back in the pack, for the later tests
+	_check.call(_carried(rock), "hands 2b: (the rock back in the pack)")
+	cam.free()
+	ctl.free()
 
 
 ## A door leaf freed while a hand hovers or holds it (its submap dropped): forgotten, no cast errors; also the

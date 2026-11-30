@@ -245,7 +245,7 @@ func _grab(id: String, target: Dictionary) -> bool:
 		var g := n as Grabbable
 		if g == null:
 			return false
-		if id == "mouse":
+		if id.begins_with("mouse"):   # the mouse's hands (GrabController): it drags the leaf
 			g.begin_grab(target["point"])
 		else:
 			g.begin_hand(h.xform.origin)
