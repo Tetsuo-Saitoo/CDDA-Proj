@@ -73,6 +73,10 @@ var item_actions: ItemActions     # one-item take / put / drop for mouse and VR 
 var hands: Hands                  # the hands (mouse, VR controllers): targets, holding, letting go
 var cursor := CursorMode.new()    # the flat screen's mouse mode: captured in first person, the cursor on demand
 var _window_focused := true   # false while the game window has lost focus: the cursor is freed
+var _aim_hold := false   # HandButtons: the aim button sent CDDA's fire and is still held (letting go cancels)
+var _aim_fired := false  # a shot went since: still held, it aims again
+var _aim_ms := -1        # when that fire went, until its target prompt shows; -1: shown (or none sent)
+const AIM_WAIT_MS := 2000   # no target prompt this long after the aim button's fire: CDDA didn't aim
 var world_collision: WorldCollision   # E2 item physics: floor / wall / furniture boxes near the player
 var item_bodies: ItemBodies           # E2 item physics: the items near the player as physics bodies
 var item_placer: ItemPlacer           # E2 item physics: tells CDDA where a body came to rest (live game)
@@ -253,6 +257,7 @@ func _ready() -> void:
 		var i := world.snapshot.player_wielded if world.snapshot != null else 0
 		var d: IdTables.Def = world.tables.def_at("itype", i) if world.tables != null and i > 0 else null
 		return d if d != null and d.gun != "" else null
+	aim.fired.connect(func() -> void: _aim_fired = true)   # HandButtons: still holding the aim button aims again
 	add_child(aim)
 	request_ui.get_parent().add_child(aim.crosshair)
 	request_ui.get_parent().move_child(aim.crosshair, request_ui.get_index())
@@ -1398,7 +1403,7 @@ func _live_action(event: InputEvent) -> bool:
 		act = "LEVEL_UP"
 	elif InputActions.pressed(event, &"use_held"):
 		# what the hands hold, used on the square you face (a hose + a container on a vehicle siphons); E only: a
-		# stray left click must not fill, refuel or siphon
+		# stray left click must not fill, refuel or siphon (a hand button's tool click examines: HandButtons)
 		act = "fp3d_use_" + OCT_ACTIONS[_octant(Vector2(0, 1))]
 	elif InputActions.pressed(event, &"hold_off"):
 		act = "fp3d_hold_off"
@@ -1434,6 +1439,96 @@ func _live_action(event: InputEvent) -> bool:
 				and hud_settings.context_menu != HudSettings.MENU_LIST:
 			request_ui.want_wheel(WHEEL_WAIT_MS, hud_settings.context_menu == HudSettings.MENU_HOLD)
 	return true
+
+
+## First person, a view that captures the mouse: a hand button's press (HandButtons) does what that hand's plan says
+## (_hand_plan); true when the event was a hand button's press (also when ignored: while one hand holds something
+## the other waits, slice 2b). Its release and the motion go on to the grab.
+func _hand_button(event: InputEvent) -> bool:
+	if not (_fp_active() and CursorMode.captures(view_mode)) or world.snapshot == null \
+			or _cursor_screen() or _cursor_panel():
+		return false   # something open: its own clicks (the tray's take, RMB looking past a panel), not the hands
+	var button := StringName()
+	for b: StringName in [HandButtons.LEFT, HandButtons.RIGHT]:
+		if InputActions.pressed(event, b):
+			button = b
+	if button == StringName():
+		return false
+	if grab.carrying() or grab.grabbed != null or _aim_hold or (live != null and (not _in_main_loop()
+			or live.queued_actions() > 0)):
+		return true   # one hand holds something (slice 2b: one in each), aiming, or the game is busy: it waits
+	var plan := _hand_plan(button)
+	if plan[0] == "grab" and grab.handle_event(event, get_viewport().get_camera_3d(), _pointer(), button):
+		return true
+	if plan[0] in ["grab", "stairs"]:
+		var hit := _cast_screen(_pointer())
+		var st: Dictionary = StairUse.find(world, hit["square"], _stair_z()) if hit.get("hit", false) else {}
+		if not st.is_empty():
+			use_stair(st)
+		return true
+	if live == null or plan[1] == "" or _held_by_pause():
+		return true
+	grab.ask = {}   # the button's own action: its prompts are the player's to answer
+	if plan[0] == "use":
+		live.queue_action_at(plan[1], plan[2])   # CDDA's examine there: its own menus and prompts
+	elif _queue_act(plan[1]) and plan[0] == "aim":
+		_aim_hold = true
+		_aim_ms = Time.get_ticks_msec()
+		_aim_fired = false
+	return true
+
+
+## What a press of hand button `button` does now: [HandButtons.plan's intent, the action to queue ("" for grab and
+## stairs), the square for "use" (the one you face)], by what that hand holds (main or off: HudSettings.hand_for)
+## and what is under the crosshair. Only a press that may strike asks AimController (it resets its kept aim).
+func _hand_plan(button: StringName) -> Array:
+	var hand := HudSettings.hand_for("left" if button == HandButtons.LEFT else "right", hud_settings.left_handed())
+	var it: Variant = hud_data.held.get(hand)
+	var def: IdTables.Def = world.tables.def_at("itype", (it as ItemRef).type) \
+			if it is ItemRef and world.tables != null else null
+	var oct := _octant(Vector2(0, 1))
+	var gun: bool = aim.wielded_gun.is_valid() and aim.wielded_gun.call() != null
+	if HandButtons.plan(button, "", gun, false) == "aim":
+		return ["aim", "fire", null]
+	var strike := ""
+	var cam := get_viewport().get_camera_3d()
+	if cam != null and world.snapshot != null:
+		var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+		strike = HandButtons.click_strike(aim, aim.strike_action(hand, cam, aim.aim_point(cam,
+				get_viewport().get_mouse_position(), captured), captured, world.snapshot.player_pos,
+				OCT_ACTIONS[oct]), hand)
+	var intent := HandButtons.plan(button, HandButtons.kind_of(def), gun, strike != "")
+	if intent == "strike":
+		return [intent, strike, null]
+	if intent == "use" and world.snapshot != null:
+		var step: Vector2i = OCT_STEPS[oct]
+		return [intent, HandButtons.USE_ACTION, world.snapshot.player_pos + Vector3i(step.x, step.y, 0)]
+	return [intent, "", null]
+
+
+## Aiming by the aim button (HandButtons): let go, CDDA's target prompt is cancelled, also one still on its way
+## (it is cancelled once it shows); still held after a shot, CDDA's fire again; no prompt within AIM_WAIT_MS of
+## a fire (no ammo, refused), it stops.
+func _hand_aim_tick() -> void:
+	if not _aim_hold:
+		return
+	var tw := request_ui.target_widget()
+	var held := Input.is_action_pressed(HandButtons.AIM_BUTTON)
+	if tw != null:
+		_aim_ms = -1
+		if not held:
+			_aim_hold = false
+			if tw.allow_cancel:
+				tw.cancel()
+	elif _aim_ms >= 0:
+		if Time.get_ticks_msec() - _aim_ms > AIM_WAIT_MS:
+			_aim_hold = false
+	elif not held:
+		_aim_hold = false
+	elif _aim_fired and live != null and _in_main_loop():
+		_aim_fired = false
+		if _queue_act("fire"):
+			_aim_ms = Time.get_ticks_msec()
 
 
 ## A hand or key action out to CDDA; a strike at a square (AimController.strike_square: a knight's move off, or a
@@ -2504,6 +2599,7 @@ func _demo_tick() -> void:
 func _process(_delta: float) -> void:
 	if vr == null:
 		_apply_cursor(Input.is_action_just_pressed(&"cursor"))
+		_hand_aim_tick()
 	var typing := request_ui.wants_text_input() or key_menu.visible or inspect.visible \
 			or grab.tray_open() or map_view.visible   # no camera or walking
 	camera.set_process(vr == null and not first_person and not typing)
@@ -2683,8 +2779,11 @@ func _help() -> String:
 	var cut := "%s/%s" % [k.call(&"cutaway_up"), k.call(&"cutaway_down")]
 	var looks: String = ("mouse looks  %s cursor" % k.call(&"cursor")) if _fp_active() and CursorMode.captures(view_mode) \
 			else ("%s look" % k.call(&"look"))   # CursorMode: first person keeps the mouse captured
-	var out := "%s  %s look at (again: close)  %s take, hold on a door and drag to open, hold on an item to carry it (wheel: nearer / farther)  %s take it  " % [
-			looks, k.call(&"look_at"), k.call(&"click"), k.call(&"use_held")]
+	var hands_txt: String = ("%s %s hands: strike or punch, hold: grab / carry (wheel: nearer / farther), a tool: use; a gun: hold %s aim, %s fire" % [
+			k.call(HandButtons.LEFT), k.call(HandButtons.RIGHT), k.call(HandButtons.AIM_BUTTON), k.call(&"click")]) \
+			if _fp_active() and CursorMode.captures(view_mode) \
+			else ("%s take, hold on a door and drag to open, hold on an item to carry it (wheel: nearer / farther)" % k.call(&"click"))
+	var out := "%s  %s look at (again: close)  %s  %s take it  " % [looks, k.call(&"look_at"), hands_txt, k.call(&"use_held")]
 	if _fp_active():
 		out += "%s inventory  " % k.call(&"inspect")
 	if live != null and _fp_active():
@@ -2804,6 +2903,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if vr == null and (live == null or _in_main_loop()) and InputActions.pressed(event, &"use_held") \
 			and _open_cargo():
 		return   # car storage: E on a trunk, glovebox or other cargo space next to you opens it and lays it out
+	if vr == null and _hand_button(event):
+		return   # first person: LMB / RMB are the hands (HandButtons)
 	if vr == null and grab.handle_event(event, get_viewport().get_camera_3d(), _pointer()):
 		return
 	var wheel := event as InputEventMouseButton

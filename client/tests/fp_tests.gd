@@ -389,8 +389,8 @@ func _test_cdda_keys() -> void:
 	var seen := {}
 	var clash := PackedStringArray()
 	for a: Array in InputActions.ACTIONS:
-		if a[0] in [&"move_fast", &"fly_up"]:
-			continue   # outside view only (fly_up's Space is the cursor key in first person: CursorMode)
+		if a[0] in [&"move_fast", &"fly_up", &"hand_left", &"hand_right"]:
+			continue   # by view: fly_up outside (its Space is the cursor key in first person: CursorMode); the hands in first person (their LMB / RMB are click / look elsewhere: HandButtons)
 		for t: String in a[3]:
 			if seen.has(t):
 				clash.append("%s: %s and %s" % [t, seen[t], a[0]])

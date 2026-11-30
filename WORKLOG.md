@@ -1,5 +1,6 @@
 # WORKLOG
 
+- 2026-11-30 — Mouse slice 2a: in first person LMB / RMB are the left / right hand (HandButtons): strike or punch a creature, hold to grab or carry, a tool or container used as E, a wielded gun aimed with RMB held and fired with LMB; a click never smashes (keys 1 / 2 still do).
 - 2026-11-30 — Mouse slice 1 checked on a real screen (menu_live_test windowed, every drawn frame): menu, loading, first person and Tab / P / M / F1 right, no flicker. Fixed: the mouse was captured while the world loads; the first hint still said hold RMB to look.
 - 2026-11-29 — Mouse slice 1: first person keeps the mouse captured (a dot at the centre); Space held shows the cursor (F1 option: toggle); menus, prompts and the Tab view show it by themselves.
 - 2026-11-28 — Bridge: stricter checks (debug menu only in a range game with cheats allowed, its export and import entries off; unlimited ammo and unstoppable only while cheats are allowed; known gun fault ids only; pellet caps in shot requests and answers). `delete_save` may run on any thread (lead-ui's worker): one delete at a time, no game start meanwhile; unload keeps the library loaded while a stuck game thread still runs. Fork f816851. All suites green on Windows and Linux, live test too.

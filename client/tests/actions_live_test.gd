@@ -137,6 +137,7 @@ func _run() -> void:
 		await _first_aid_live()
 		await _esc_live()
 		await _cursor_live()
+		await _hand_buttons_live()
 		await _real_time_live()
 		await _small_window_live()
 	print("  what each key did:")
@@ -1252,6 +1253,68 @@ func _cursor_live() -> void:
 	_check(focus == [Input.MOUSE_MODE_VISIBLE, Input.MOUSE_MODE_VISIBLE, Input.MOUSE_MODE_CAPTURED],
 			"cursor: the window losing focus frees the cursor at once and keeps it free; focus back captures (%s)" % [focus])
 	await _rebind_cursor()
+	_main._set_view(view0)
+	await _frames(2)
+
+
+## Mouse slice 2 (HandButtons): in first person, LMB and RMB at the sky (no creature, nothing to grab) plan no
+## smash and no swing at the square you face, whatever the hands hold; a real click there is the hands' (it queues
+## nothing and no turn passes).
+func _hand_buttons_live() -> void:
+	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing()
+	await _until(in_loop, ASK_TIMEOUT_MS, true)
+	var view0: String = _main.view_mode
+	_main._set_view("first")
+	await _frames(2)
+	var cam := _main.get_viewport().get_camera_3d()
+	var yaw0: float = _main.fp.yaw
+	var pitch0: float = _main.fp.pitch
+	_main.fp.set_look(yaw0, FirstPersonCamera.PITCH_MAX)   # the sky: nothing there
+	await _frames(2)
+	var plans := [_main._hand_plan(HandButtons.LEFT), _main._hand_plan(HandButtons.RIGHT)]
+	var bad := plans.filter(func(p: Array) -> bool:
+		var a := str(p[1])
+		return a == AimController.SMASH_AT or a.begins_with("fp3d_use_") \
+				or (a.begins_with("fp3d_attack_") and not "_aim_" in a))
+	var turn0: int = _main.world.snapshot.turn
+	var q0: int = _live.queued_actions()
+	var mid := _main.get_viewport().get_visible_rect().size / 2.0
+	for down in [true, false]:
+		var mb := InputEventMouseButton.new()
+		mb.button_index = MOUSE_BUTTON_LEFT
+		mb.position = mid
+		mb.pressed = down
+		root.push_input(mb)
+		await _frames(2)
+	await create_timer(0.5).timeout
+	var quiet: bool = not plans[0][0] in ["grab", "stairs"] or (_live.queued_actions() == q0
+			and _main.world.snapshot.turn == turn0 and not _main.request_ui.is_showing())
+	_check(cam != null and bad.is_empty() and quiet and _main.aim.smash_square == null,
+			("hands: in first person LMB / RMB at the sky plan no smash, no swing and no fill / pour (%s); a real click "
+			+ "with nothing to use queues nothing and no turn passes (%s)") % [plans, quiet])
+	# main's wiring by what the left hand holds: a lighter (a tool) asks CDDA's examine of the square you face (its
+	# own prompts), never E's fp3d_use; a rock (no tool, no creature) only takes stairs
+	var slot := HudSettings.hand_for("left", _main.hud_settings.left_handed())
+	var held0: Variant = _main.hud_data.held.get(slot)
+	var tool_plan := []
+	for id in ["lighter", "rock"]:
+		var ref := ItemRef.new()
+		ref.uid = 999999
+		ref.type = _main.world.tables.index_of("itype", id)
+		_main.hud_data.held[slot] = ref
+		tool_plan.append(_main._hand_plan(HandButtons.LEFT))
+	if held0 == null:
+		_main.hud_data.held.erase(slot)
+	else:
+		_main.hud_data.held[slot] = held0
+	var me: Vector3i = _main.world.snapshot.player_pos
+	var sq: Variant = tool_plan[0][2]
+	_check(tool_plan[0][0] == "use" and tool_plan[0][1] == "examine" and sq is Vector3i
+			and maxi(absi((sq as Vector3i).x - me.x), absi((sq as Vector3i).y - me.y)) == 1 and (sq as Vector3i).z == me.z
+			and tool_plan[1][0] == "stairs" and tool_plan[1][1] == "",
+			"hands: a tool in the left hand: CDDA's examine of the square you face, next to you; a rock: only stairs (%s)"
+			% [tool_plan])
+	_main.fp.set_look(yaw0, pitch0)
 	_main._set_view(view0)
 	await _frames(2)
 

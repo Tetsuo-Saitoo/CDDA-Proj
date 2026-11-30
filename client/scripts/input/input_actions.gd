@@ -73,6 +73,9 @@ const ACTIONS := [
 	[&"save_game", "Act", "save the game (live)", ["F5"]],
 	[&"hand_off", "Act", "strike with the left hand (the off hand, unless left-handed in Options)", ["1"]],
 	[&"hand_main", "Act", "strike with the right hand (the main hand, unless left-handed in Options)", ["2"]],
+	# HandButtons: the mouse buttons as hands in first person and over the shoulder; click and look keep them elsewhere
+	[&"hand_left", "Act", "first person: the left hand: a weapon strikes a creature, an empty hand punches one or, held, grabs a door or carries an item, a tool or container examines what you face (CDDA's own menu); never smashes", ["mouse:1"]],
+	[&"hand_right", "Act", "first person: the right hand, as the left; with a gun wielded, hold it to aim (the left fires)", ["mouse:2"]],
 	[&"use_held", "Act", "take the item you look at / use what you hold on what you face / examine it; hold it to pour a liquid you hold; an object's choices show as a wheel: point, let go to pick; with a gun wielded and a gunmod in the off hand: fit it", ["E", "pad:0"]],
 	[&"click", "Act", "take the item you point at, like E; hold on a door or an item and drag; click stairs to take them; aiming: pick a target, again to fire", ["mouse:1"]],
 	[&"carry_farther", "Act", "carrying an item: hold it farther away", ["mouse:4"]],
