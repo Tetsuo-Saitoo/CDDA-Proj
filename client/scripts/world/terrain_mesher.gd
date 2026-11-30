@@ -9,6 +9,8 @@ extends RefCounted
 ## - terrain: floors, walls, door frames, windows (glass in its own transparent surface), stairs, ramps, props, and
 ##   water in a surface of its own (named WATER, material(WATER): where a water shader goes);
 ##   door leaves are not in it: they come out as `doors` (WorldView makes each a Grabbable that swings);
+##   every floor has an underside (the ceiling of the room below), and so do walls, windows, stairs and ramps over an
+##   open square (_no_underside, _open_below);
 ## - roof: roof terrain and, where the level above isn't loaded, a lid over roofed (indoor) tiles;
 ## - caps: wall tops hidden under the floor above, shown only when the level above is cut away.
 ## Tiles whose style has a registry model (TerrainCatalog) come out as `models` / `roof_models` transforms
@@ -45,6 +47,9 @@ const WALKABLE := [K.FLOOR, K.ROOF, K.DOOR, K.SHRUB, K.TREE, K.LADDER_UP]
 const GROUND := "ground"
 const CEILING := Color(0.82, 0.81, 0.78)
 const CEILING_SHARE := 0.75
+## A floor's underside lies this far under the floor, so from below it is always in front of what stands on the floor
+## (a model's feet, drawn both sides, would show through a ceiling in the same plane).
+const CEILING_DROP := 0.005
 const WET_ROUGHNESS := 0.35
 const SNOW_SHADER := preload("res://shaders/snow_cover.gdshader")
 const SNOW_PERIOD := 512   # squares: the snow's patches repeat this often (the shader's PERIOD)
@@ -123,7 +128,14 @@ class Buf:
 		var c := o + Vector3(1, y, 1)
 		var d := o + Vector3(0, y, 1)
 		quad(a, b, c, d, Vector3.UP, col)
-		quad(a, b, c, d, Vector3.DOWN, TerrainMesher.ceiling_color(col))
+		underside(o, y, col)
+
+	## Only the underside of square o's floor at height y: the ceiling of the room under it (TerrainMesher.ceiling_color),
+	## CEILING_DROP below the floor.
+	func underside(o: Vector3, y: float, col: Color) -> void:
+		var u := y - TerrainMesher.CEILING_DROP
+		quad(o + Vector3(0, u, 0), o + Vector3(1, u, 0), o + Vector3(1, u, 1), o + Vector3(0, u, 1), Vector3.DOWN,
+				TerrainMesher.ceiling_color(col))
 
 	## One triangle of a puddle's disc (TerrainMesher._puddle), facing up: its centre c and two rim points given as
 	## offsets from c. Each vertex keeps its offset (UV) and, in its colour, 0 at the centre or 1 on the rim (red)
@@ -218,7 +230,11 @@ func build(sm_pos: Vector3i) -> Result:
 			var o := Vector3(lx, 0, ly)
 			var flags := sm.flags[i]
 			_solid = _indoor if flags & Snapshot.FLAG_ROOF else _outdoor
-			_tile(base + Vector3i(lx, ly, 0), o, st, (flags & Snapshot.FLAG_NO_FLOOR) == 0)
+			var p := base + Vector3i(lx, ly, 0)
+			var floor_ok := (flags & Snapshot.FLAG_NO_FLOOR) == 0
+			_tile(p, o, st, floor_ok)
+			if floor_ok and _no_underside(p, st) and _open_below(p):
+				_solid.underside(o, 0.0, st.color)   # else the room below sees up through it
 			if (flags & Snapshot.FLAG_ROOF) and not above_loaded and st.kind != K.ROOF:
 				_roof.slab(o, H, Color(0.32, 0.3, 0.3))
 	var r := Result.new()
@@ -818,6 +834,28 @@ func _joins(st: TerrainCatalog.Style, n: TerrainCatalog.Style, kinds: Array) -> 
 	if st.connects_to != 0 or n.groups != 0:
 		return (st.connects_to & n.groups) != 0
 	return n.kind in kinds
+
+
+## Square p is drawn with nothing under its floor: walls, windows, stairs and ramps (a ramp's low end too), and models
+## standing in for a floor or for one of those. From the level below it would be a hole in the ceiling.
+func _no_underside(p: Vector3i, st: TerrainCatalog.Style) -> bool:
+	if st.model != null:
+		return st.kind in [K.FLOOR, K.WALL, K.WINDOW, K.STAIRS_UP, K.RAMP_UP]
+	if st.kind == K.FLOOR:
+		return st.ramp_low and not _ramp_heights(p).is_empty()
+	return st.kind in [K.WALL, K.WINDOW, K.STAIRS_UP, K.RAMP_UP]
+
+
+## The level below could see the underside of square p's floor: the square under it is loaded and isn't a block up to
+## the level's top (a wall, door frame or window, whose own top closes it). Solid rock under solid rock gets no
+## underside, so a level of rock stays as cheap as before.
+func _open_below(p: Vector3i) -> bool:
+	var b := _style_at(p - UP)
+	if b == null:
+		return false
+	if b.model != null:
+		return true
+	return not ((b.kind == K.WALL and b.height >= H) or b.kind in [K.DOOR, K.WINDOW])
 
 
 ## A floor (not roof terrain, which is drawn lifted and can be hidden) lies on top of tile p.

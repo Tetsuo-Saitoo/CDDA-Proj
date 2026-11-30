@@ -1,5 +1,6 @@
 # WORKLOG
 
+- 2026-11-30 — Ceilings from below (lead-world, tester's report): in a basement or underground, walls, windows, stairs and ramps on the level above were holes in the ceiling (they draw no floor), so the level above showed through. TerrainMesher closes the ceiling under them where the square below is open; nothing over solid ground. Undersides lie 5 mm under their floor, so a furniture model's feet in the floor's plane no longer show through. world_tests checks and three render_check basement views.
 - 2026-11-28 — Bridge: stricter checks (debug menu only in a range game with cheats allowed, its export and import entries off; unlimited ammo and unstoppable only while cheats are allowed; known gun fault ids only; pellet caps in shot requests and answers). `delete_save` may run on any thread (lead-ui's worker): one delete at a time, no game start meanwhile; unload keeps the library loaded while a stuck game thread still runs. Fork f816851. All suites green on Windows and Linux, live test too.
 - 2026-11-28 — qa_hostile_tests: a model whose JPEG header runs past the 1 MiB cap is refused, and its header walk stays fast.
 - 2026-11-28 — v0.6.0 release check (lead-qa): run_tests, all 10 live suites, fp3d-sim-test (585/0) and the Linux AppImage check pass; the rebuilt AppImage (main 98ed342 / fork 9451d11) got lead-qa's GO and was published.

@@ -991,7 +991,7 @@ func _test_ramp_mesh(world: WorldView, data: Variant, tables: IdTables) -> void:
 	for t in range(0, v.size(), 3):
 		var c := (v[t] + v[t + 1] + v[t + 2]) / 3.0
 		if c.x > 9 and c.x < 10 and c.z > 9 and c.z < 10:
-			lone_flat = lone_flat and absf(c.y) < 0.001
+			lone_flat = lone_flat and absf(c.y + (TerrainMesher.CEILING_DROP if nrm[t].y < -0.5 else 0.0)) < 0.001   # its underside just under it
 		if c.x < 5 or c.x > 6 or c.z < 5 or c.z > 7:
 			continue
 		var n := nrm[t]

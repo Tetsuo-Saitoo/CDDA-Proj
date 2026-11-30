@@ -91,6 +91,72 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	_stairs_settled()
 	_needs(data)
 	_heat_cookware(data)
+	_ceiling_from_below(data, tables)
+
+
+## In a basement or underground, looking up shows the ceiling, never the level above: a wall, window, stairs or ramp
+## on the floor above draws no floor of its own, so it closes the ceiling under it too, where the room below can see
+## it. Solid ground under a wall gets nothing (a level of rock stays as cheap as before). Every underside lies a little
+## under its floor: a furniture model's feet, drawn both sides, showed through a ceiling in the same plane.
+func _ceiling_from_below(data: Variant, tables: IdTables) -> void:
+	print("ceilings from below")
+	var cat := TerrainCatalog.new()
+	cat.load_registry_dir(ProjectSettings.globalize_path("res://").path_join("../assets/registry").simplify_path())
+	cat.set_tables(tables)
+	var d: Dictionary = (data as Dictionary).duplicate(true)
+	var up := {}
+	var down := {}
+	for s: Dictionary in d["submaps"]:
+		if up.is_empty() and int(s["pos"][2]) == 0:
+			up = s
+	for s: Dictionary in d["submaps"]:
+		if int(s["pos"][2]) == -1 and int(s["pos"][0]) == int(up["pos"][0]) and int(s["pos"][1]) == int(up["pos"][1]):
+			down = s
+	if down.is_empty():
+		_check.call(false, "ceiling: the mock has a level under its first submap")
+		return
+	var t := func(id: String) -> int: return tables.index_of("ter", id)
+	for s: Dictionary in [up, down]:
+		for i in 144:
+			s["ter"][i] = t.call("t_soil" if s == down else "t_floor")
+			s["furn"][i] = 0
+			s["flags"][i] = Snapshot.FLAG_ROOF
+		s["items"] = []
+	for y in range(2, 5):   # the room below
+		for x in range(1, 6):
+			down["ter"][y * 12 + x] = t.call("t_floor")
+	var over := {Vector2i(1, 3): "t_wall_w", Vector2i(2, 3): "t_window", Vector2i(3, 3): "t_stairs_up",
+			Vector2i(4, 3): "t_floor", Vector2i(8, 8): "t_wall_w"}   # the last over solid ground
+	for sq: Vector2i in over:
+		up["ter"][sq.y * 12 + sq.x] = t.call(over[sq])
+	var snap := Snapshot.from_data(d)
+	if not snap.is_valid():
+		_check.call(false, "ceiling: test snapshot " + snap.error)
+		return
+	cat.set_snapshot(snap)
+	var K := TerrainCatalog.Kind
+	var kinds := [K.WALL, K.WINDOW, K.STAIRS_UP, K.FLOOR]
+	var got := ["t_wall_w", "t_window", "t_stairs_up", "t_floor"].map(func(id: String) -> int: return cat.style_for_id(id).kind)
+	var r := TerrainMesher.new(snap, cat).build(Vector3i(int(up["pos"][0]), int(up["pos"][1]), 0))
+	var under := {}   # square -> colour of what looks down from about the floor's height
+	var in_plane := 0   # of those, how many lie in the floor's own plane, where a model's feet would show through
+	for s in r.terrain.get_surface_count() if r.terrain != null else 0:
+		var arr := r.terrain.surface_get_arrays(s)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var n: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		var col: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+		for i in range(0, v.size(), 3):
+			var c := (v[i] + v[i + 1] + v[i + 2]) / 3.0
+			if n[i].y < -0.5 and absf(c.y) < 0.05:
+				under[Vector2i(floori(c.x), floori(c.z))] = col[i]
+				in_plane += 1 if c.y > -0.002 else 0
+	var open := [Vector2i(1, 3), Vector2i(2, 3), Vector2i(3, 3), Vector2i(4, 3)].filter(func(sq: Vector2i) -> bool:
+			return not under.has(sq) or (under[sq] as Color).get_luminance() <= 0.6)
+	_check.call(got == kinds and open.is_empty(),
+			"ceiling: a wall, a window and stairs above a room close its ceiling like a floor does (kinds %s; open %s)" % [got, open])
+	_check.call(not under.has(Vector2i(8, 8)), "ceiling: nothing under a wall that stands on solid ground")
+	_check.call(not under.is_empty() and in_plane == 0,
+			"ceiling: every underside lies just under its floor, so what stands on the floor never shows through (%d in its plane)" % in_plane)
 
 
 ## A cutaway change (PgUp / PgDn, top-down following the player) redraws fields and gore from the world's

@@ -110,6 +110,14 @@ const SHOTS := [
 			"night": true, "lamp": true, "gaze": {"boost": 0.6, "blob": [30.0, -8.0, 1.0]}},
 	{"name": "eyes_glare", "env": CLEAR, "yaw": 90.0, "pitch": 25.0, "move": Vector3i(-8, -6, 0), "roof": true,
 			"night": true, "lamp": true, "gaze": {"glare": 0.45}},
+	# In the basement under the house south-east of the start, lamp-lit: its ceiling, not the house above, looking up
+	# (under the workbench and the walls above too) and across the room.
+	{"name": "basement_up", "env": CLEAR, "yaw": 90.0, "pitch": 70.0, "move": Vector3i(53, 37, -1), "roof": true,
+			"lamp": true},
+	{"name": "basement_across", "env": CLEAR, "yaw": 90.0, "pitch": 20.0, "move": Vector3i(53, 37, -1), "roof": true,
+			"lamp": true},
+	{"name": "basement_south_up", "env": CLEAR, "yaw": 180.0, "pitch": 40.0, "move": Vector3i(53, 37, -1), "roof": true,
+			"lamp": true},
 ]
 
 var _main: Main
