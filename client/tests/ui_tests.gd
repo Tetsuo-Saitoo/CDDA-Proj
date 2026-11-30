@@ -31,6 +31,7 @@ func run(root: Node, check: Callable) -> void:
 	_test_world_setup()
 	_test_game_over(root)
 	_test_options()
+	_test_cursor_mode()
 	_test_hints()
 	_test_hints_vr()
 	_test_busy_note()
@@ -1550,6 +1551,72 @@ func _settings_forms(hints_path: String, hotbar_path: String, hud_path: String) 
 	_check.call(not refused.has(false) and reads, "settings files: one naming an object or a resource is not parsed, "
 			+ "however spaced (space, tab, a ; comment before the bracket); the game's own still read (%s, %s)"
 			% [refused, reads])
+
+
+## Mouse = two hands, slice 1 (CursorMode): first person and over the shoulder keep the mouse captured; the cursor
+## key held shows the cursor and letting go captures it; anything open shows it and its closing captures again; the
+## other views keep the free cursor and capture only while `look` is held; the toggle; the key its own rebindable
+## action (Space, which the outside view's fly up shares); F1's box saves the toggle, a bad file leaves it off.
+func _test_cursor_mode() -> void:
+	const C := Input.MOUSE_MODE_CAPTURED
+	const V := Input.MOUSE_MODE_VISIBLE
+	var cm := CursorMode.new()
+	var hold := [cm.want("first", false, false, false), cm.want("first", false, false, true),
+			cm.want("first", false, false, false), cm.want("first", true, false, false),
+			cm.want("first", false, false, false), cm.want("shoulder", false, false, false),
+			cm.want("first", false, true, true), cm.mode]
+	_check.call(hold == [C, V, C, V, C, C, C, C],
+			"cursor: first person captured; the key held shows the cursor, let go captures; something open shows it, "
+			+ "closed captures; over the shoulder too; look held with the cursor shown captures (%s)" % [hold])
+	var free := [cm.want("outside", false, false, false), cm.want("outside", false, true, false),
+			cm.want("top", false, false, true), cm.want("top", false, true, false), cm.want("outside", true, true, false)]
+	_check.call(free == [V, C, V, C, C],
+			"cursor: outside and top-down keep the free cursor; look held captures; the cursor key does nothing there; "
+			+ "look held past something open still captures (%s)" % [free])
+	var answered := CursorMode.new()
+	answered.toggle = true
+	var ans := [answered.want("first", true, false, false), answered.want("first", false, false, true, true),
+			answered.want("first", false, false, false), answered.want("first", false, false, false, true)]
+	var hold_ans := CursorMode.new()
+	ans.append_array([hold_ans.want("first", true, false, false), hold_ans.want("first", false, false, true, true),
+			hold_ans.want("first", false, false, true), hold_ans.want("first", false, false, false),
+			hold_ans.want("first", false, false, true, true)])
+	_check.call(ans == [V, C, C, V, V, C, C, C, V],
+			"cursor: the key that answered a prompt (open the frame before) isn't the cursor key, toggle or hold; "
+			+ "a tap let go within one frame still toggles; the next real press shows it (%s)" % [ans])
+	cm.toggle = true
+	var tog := [cm.want("first", false, false, false), cm.want("first", false, false, true),
+			cm.want("first", false, false, false), cm.want("first", false, false, true),
+			cm.want("first", false, false, false), cm.want("first", false, false, true),
+			cm.want("first", false, false, false), cm.want("first", true, false, false),
+			cm.want("first", false, false, false)]
+	_check.call(tog == [C, V, V, C, C, V, V, V, C],
+			"cursor toggle: a press shows the cursor and it stays; the next press captures; something opened and "
+			+ "closed captures again (%s)" % [tog])
+	var info := InputActions.info(&"cursor")
+	var defs := InputActions.defaults(&"cursor")
+	var fly := InputActions.defaults(&"fly_up")
+	_check.call(not info.is_empty() and info[1] == "View" and defs.size() == 1
+			and InputActions.event_text(defs[0]) == "Space" and fly.size() == 1
+			and InputActions.event_text(fly[0]) == "Space",
+			"cursor: its own action in the key menu's View group, Space by default (also the outside view's fly up)")
+	var path := preload("res://tests/test_dir.gd").path("hud_cursor.cfg")
+	var hs := HudSettings.new()
+	var off_first := not hs.cursor_toggle
+	var menu := KeyMenu.new()
+	menu.add_hud_settings(hs, path)
+	menu.cursor_check.button_pressed = true
+	var back := HudSettings.new()
+	var why := back.load_file(path)
+	menu.set_option(&"cursor_toggle", "yes")
+	var row: bool = menu._buttons.has(&"cursor") and (menu._buttons[&"cursor"] as Array).size() >= 2
+	menu.free()
+	_write_text(path, "[controls]\ncursor_toggle=\"true\"\n")
+	var bad := HudSettings.new()
+	bad.load_file(path)
+	_check.call(off_first and why == "" and back.cursor_toggle and hs.cursor_toggle and not bad.cursor_toggle and row,
+			"cursor: off by default; F1's box saves the toggle; only a bool sets it; a key row in the key menu "
+			+ "(%s %s %s %s)" % [why, back.cursor_toggle, bad.cursor_toggle, row])
 
 
 func _write_text(path: String, text: String) -> void:

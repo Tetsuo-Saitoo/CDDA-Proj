@@ -136,6 +136,7 @@ func _run() -> void:
 		await _vise_live()
 		await _first_aid_live()
 		await _esc_live()
+		await _cursor_live()
 		await _real_time_live()
 		await _small_window_live()
 	print("  what each key did:")
@@ -1173,6 +1174,132 @@ func _esc_live() -> void:
 	_check(menu_up and not _main.key_menu.visible, "Esc with nothing open shows the F1 menu; Esc again closes it")
 	_check(await _until(in_loop, ASK_TIMEOUT_MS, true) and _live.state == "running",
 			"Esc: the game is still running, in its main loop (%s)" % _live.state)
+
+
+## Mouse = two hands, slice 1 (CursorMode) in the live game: first person keeps the mouse captured; holding the
+## cursor key shows the cursor and letting go captures it again; with F1's toggle (saved in this run's hud.cfg) a
+## press shows it and the next hides it; the Tab view and the F1 menu show it and closing them captures it; the
+## outside view keeps the free cursor, the cursor key or not; a key bound to it in F1 does it. Headless the mouse isn't
+## really captured: main's pick (cursor.mode) is read.
+func _cursor_live() -> void:
+	if not _main.get("cursor") is CursorMode:
+		_check(false, "cursor: main.gd has its CursorMode")
+		return
+	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing()
+	await _until(in_loop, ASK_TIMEOUT_MS, true)
+	if _main.key_menu.visible:
+		_main.key_menu.close()
+	var view0: String = _main.view_mode
+	_main._set_view("first")
+	await _frames(2)
+	var mode := func() -> int: return _main.cursor.mode
+	var key := _key_of(&"cursor")
+	var held := [mode.call()]
+	await _press(key, true)
+	held.append(mode.call())
+	await _press(key, false)
+	held.append(mode.call())
+	_check(key != null and held == [Input.MOUSE_MODE_CAPTURED, Input.MOUSE_MODE_VISIBLE, Input.MOUSE_MODE_CAPTURED],
+			"cursor: first person keeps the mouse captured; holding %s shows the cursor, letting go captures it (%s)"
+			% [InputActions.key_of(&"cursor"), held])
+	var km := _main.key_menu
+	km.set_option(&"cursor_toggle", true)
+	var saved := _cfg_bool(UserFiles.at(km.hud_path), "controls", "cursor_toggle", true)
+	var tog := []
+	for i in 2:
+		await _press(key, true)
+		await _press(key, false)
+		tog.append(mode.call())
+	km.set_option(&"cursor_toggle", false)
+	_check(saved and tog == [Input.MOUSE_MODE_VISIBLE, Input.MOUSE_MODE_CAPTURED] and not _main.cursor.toggle,
+			"cursor: F1's toggle (saved %s): a press shows the cursor, the next captures; off again (%s)" % [saved, tog])
+	var opened := []
+	root.push_input(_key_of(&"inspect"))
+	await _frames(2)
+	opened.append([_main.inspect.visible, mode.call()])
+	root.push_input(_esc_key())
+	await _frames(2)
+	opened.append([_main.inspect.visible, mode.call()])
+	root.push_input(_esc_key())
+	await _frames(2)
+	opened.append([km.visible, mode.call()])
+	root.push_input(_esc_key())
+	await _frames(2)
+	opened.append([km.visible, mode.call()])
+	_check(opened == [[true, Input.MOUSE_MODE_VISIBLE], [false, Input.MOUSE_MODE_CAPTURED],
+			[true, Input.MOUSE_MODE_VISIBLE], [false, Input.MOUSE_MODE_CAPTURED]],
+			"cursor: the Tab view and the F1 menu show the cursor; closing them captures it again (%s)" % [opened])
+	_main._set_view("outside")
+	await _frames(2)
+	var outside := [mode.call()]
+	await _press(key, true)
+	outside.append(mode.call())
+	await _press(key, false)
+	_main._set_view("first")
+	await _frames(2)
+	outside.append(mode.call())
+	_check(outside == [Input.MOUSE_MODE_VISIBLE, Input.MOUSE_MODE_VISIBLE, Input.MOUSE_MODE_CAPTURED],
+			"cursor: the outside view keeps the free cursor (%s there is fly up); back in first person captured (%s)"
+			% [InputActions.key_of(&"cursor"), outside])
+	var focus := []
+	_main.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	focus.append(mode.call())
+	await _frames(2)
+	focus.append(mode.call())
+	_main.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	await _frames(2)
+	focus.append(mode.call())
+	_check(focus == [Input.MOUSE_MODE_VISIBLE, Input.MOUSE_MODE_VISIBLE, Input.MOUSE_MODE_CAPTURED],
+			"cursor: the window losing focus frees the cursor at once and keeps it free; focus back captures (%s)" % [focus])
+	await _rebind_cursor()
+	_main._set_view(view0)
+	await _frames(2)
+
+
+## F1: a free key put in the cursor key's next slot by its button; that key shows the cursor while held. Put back.
+func _rebind_cursor() -> void:
+	var km := _main.key_menu
+	var old := InputActions.slots(&"cursor")
+	var key: InputEventKey = null
+	for code: Key in [KEY_SEMICOLON, KEY_APOSTROPHE, KEY_F8, KEY_F10]:
+		var k := InputEventKey.new()
+		k.keycode = code
+		k.physical_keycode = code
+		k.pressed = true
+		if InputActions.users_of(InputActions.binding_from(k)).is_empty():
+			key = k
+			break
+	if key == null or not km._buttons.has(&"cursor"):
+		_check(false, "F1: the cursor key has a row (%s) and a free key to bind" % km._buttons.has(&"cursor"))
+		return
+	var f1 := InputEventKey.new()
+	f1.keycode = InputActions.MENU_KEY
+	f1.physical_keycode = InputActions.MENU_KEY
+	f1.pressed = true
+	root.push_input(f1)
+	(km._buttons[&"cursor"][mini(old.size(), KeyMenu.SLOTS - 1)] as Button).pressed.emit()
+	root.push_input(key)
+	root.push_input(_esc_key())
+	await _frames(2)
+	var seen := [km.visible, _main.cursor.mode]
+	await _press(key, true)
+	seen.append(_main.cursor.mode)
+	await _press(key, false)
+	seen.append(_main.cursor.mode)
+	InputActions.set_slots(&"cursor", old)
+	_check(seen == [false, Input.MOUSE_MODE_CAPTURED, Input.MOUSE_MODE_VISIBLE, Input.MOUSE_MODE_CAPTURED],
+			"F1: the cursor key rebound to %s; holding that shows the cursor (%s)"
+			% [InputActions.event_text(InputActions.binding_from(key)), seen])
+
+
+## A key's press or release through Input (its action's held state, as a real key), then two frames.
+func _press(k: InputEventKey, down: bool) -> void:
+	if k == null:
+		return
+	var e := k.duplicate() as InputEventKey
+	e.pressed = down
+	Input.parse_input_event(e)
+	await _frames(2)
 
 
 ## G4: P shows the character screen with the live game's body and needs; Esc closes it.
