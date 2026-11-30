@@ -74,9 +74,13 @@ var hands: Hands                  # the hands (mouse, VR controllers): targets, 
 var cursor := CursorMode.new()    # the flat screen's mouse mode: captured in first person, the cursor on demand
 var _window_focused := true   # false while the game window has lost focus: the cursor is freed
 var _aim_hold := false   # HandButtons: the aim button sent CDDA's fire and is still held (letting go cancels)
-var _aim_fired := false  # a shot went since: still held, it aims again
-var _aim_ms := -1        # when that fire went, until its target prompt shows; -1: shown (or none sent)
-const AIM_WAIT_MS := 2000   # no target prompt this long after the aim button's fire: CDDA didn't aim
+var _aim_fired := false  # a shot went since the last target prompt: still held, it aims again
+var _aim_ms := -1        # since when no target prompt shows (the fire on its way, a shot's turn); -1: one shows
+var _aim_req := 0        # the request showing when the button's fire was queued: it still answers that one
+var aim_refires := 0     # times the held aim button fired again itself (nothing in sight: CDDA didn't aim again)
+## Aiming by the aim button gives up after this long with CDDA's main loop asking but its queue not taken (a
+## paused clock); while the game is busy or another prompt shows it waits on.
+const AIM_WAIT_MS := 10000
 var world_collision: WorldCollision   # E2 item physics: floor / wall / furniture boxes near the player
 var item_bodies: ItemBodies           # E2 item physics: the items near the player as physics bodies
 var item_placer: ItemPlacer           # E2 item physics: tells CDDA where a body came to rest (live game)
@@ -1471,10 +1475,13 @@ func _hand_button(event: InputEvent) -> bool:
 	grab.ask = {}   # the button's own action: its prompts are the player's to answer
 	if plan[0] == "use":
 		live.queue_action_at(plan[1], plan[2])   # CDDA's examine there: its own menus and prompts
-	elif _queue_act(plan[1]) and plan[0] == "aim":
-		_aim_hold = true
-		_aim_ms = Time.get_ticks_msec()
-		_aim_fired = false
+	else:
+		var req := int(live.request.get("id", 0))
+		if _queue_act(plan[1]) and plan[0] == "aim":
+			_aim_hold = true
+			_aim_ms = Time.get_ticks_msec()
+			_aim_fired = false
+			_aim_req = req
 	return true
 
 
@@ -1506,29 +1513,48 @@ func _hand_plan(button: StringName) -> Array:
 	return [intent, "", null]
 
 
-## Aiming by the aim button (HandButtons): let go, CDDA's target prompt is cancelled, also one still on its way
-## (it is cancelled once it shows); still held after a shot, CDDA's fire again; no prompt within AIM_WAIT_MS of
-## a fire (no ammo, refused), it stops.
+## Aiming by the aim button (HandButtons). A target prompt that shows (the button's fire, CDDA's own aiming again
+## after a shot or a quick reload) stays while the button is held and is cancelled once it is let go. With none
+## showing, a prompt may still be on its way until the game is back idle: its main loop asking (a timed request,
+## the only kind CDDA's main loop sends) with nothing queued, and not the request the button's fire answers. Till
+## then a release waits, so what comes is cancelled. Back idle: still held after a shot, the button fires again
+## (CDDA didn't aim again: nothing in sight); else aiming is over (let go, Esc, a refused fire).
 func _hand_aim_tick() -> void:
 	if not _aim_hold:
 		return
 	var tw := request_ui.target_widget()
 	var held := Input.is_action_pressed(HandButtons.AIM_BUTTON)
+	var now := Time.get_ticks_msec()
 	if tw != null:
 		_aim_ms = -1
+		_aim_fired = false   # aiming (again): nothing more to send
+		_aim_req = 0
 		if not held:
 			_aim_hold = false
 			if tw.allow_cancel:
 				tw.cancel()
-	elif _aim_ms >= 0:
-		if Time.get_ticks_msec() - _aim_ms > AIM_WAIT_MS:
-			_aim_hold = false
-	elif not held:
+		return
+	if live == null or live.state != "running":
 		_aim_hold = false
-	elif _aim_fired and live != null and _in_main_loop():
+		return
+	var req := int(live.request.get("id", 0))
+	if _aim_ms < 0 or not live.request.get("timed", false):
+		_aim_ms = now   # the prompt went, or the game is busy (a shot's turn, a reload) or asks something else
+		return
+	if live.queued_actions() > 0 or req == _aim_req:
+		if now - _aim_ms > AIM_WAIT_MS:
+			_aim_hold = false   # the main loop doesn't take the queue (a paused clock)
+		return   # the fire still on its way: a prompt may come
+	if held and _aim_fired:
 		_aim_fired = false
+		_aim_ms = now
+		_aim_req = req
 		if _queue_act("fire"):
-			_aim_ms = Time.get_ticks_msec()
+			aim_refires += 1
+		else:
+			_aim_hold = false
+	else:
+		_aim_hold = false
 
 
 ## A hand or key action out to CDDA; a strike at a square (AimController.strike_square: a knight's move off, or a
