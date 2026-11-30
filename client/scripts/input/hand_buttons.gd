@@ -13,7 +13,12 @@ extends RefCounted
 ## - else stairs under the crosshair are taken; else nothing.
 ## A hand button never smashes and never swings at the square you face (click_strike): that stays on keys 1 / 2
 ## (hand_off / hand_main). The other views keep LMB / RMB as click / look. The defaults are here, for the user to
-## change; slice 2b (an item in each hand at once) is still to come.
+## change.
+## Slice 2b (the coordinator's OK, 2026-11-30): each button's hand holds its own (HAND_IDS, GrabController), so an
+## item can be carried in each hand; both carrying, they float CARRY_SIDE_M either side of the crosshair, the wheel
+## and the turn keys move the one grabbed last, one door leaf at a time. With a gun wielded RMB aims, so only LMB
+## carries. No rules of the client's own: CDDA's weight, volume and throw rules decide each move (the same one-item
+## actions as one hand's and VR's), and a refusal shows its reason.
 
 const LEFT := &"hand_left"
 const RIGHT := &"hand_right"
@@ -23,6 +28,10 @@ const AIM_BUTTON := RIGHT
 const USE_CATEGORIES: Array[String] = ["tools", "container"]
 ## What such a click asks CDDA for, at the square you face (LiveSession.queue_action_at).
 const USE_ACTION := "examine"
+## The Hands id of each button's hand (GrabController): the left one is the mouse's own, as `click` elsewhere.
+const HAND_IDS := {LEFT: "mouse", RIGHT: "mouse_r"}
+## Both hands carrying: each item floats this far to its side of the crosshair (the left button's left), metres.
+const CARRY_SIDE_M := 0.2
 
 
 ## What a hand holding an item of `def` (null: nothing) does with a click: "empty", "gun", "use" or "strike".

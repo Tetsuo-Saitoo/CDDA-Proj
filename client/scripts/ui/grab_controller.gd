@@ -10,6 +10,12 @@ extends Node
 ## CDDA decides). Esc while carrying puts it back. Letting go during a flick (the mouse moving fast: FLICK_PX_S over
 ## the last FLICK_MS) throws it instead, at the square the pointer is on then (Hands.throw: CDDA's throw, its range
 ## and aim).
+## Slice 2b (HandButtons): in first person and over the shoulder each mouse button is a hand of its own
+## (HandButtons.HAND_IDS: the left one "mouse", the right one "mouse_r"); each carries one item or drags a door leaf
+## (one leaf at a time), so one item can be carried in each hand. Elsewhere `click` grabs with "mouse". Both
+## carrying: the items float HandButtons.CARRY_SIDE_M either side of the crosshair (the left button's left); the
+## wheel and the turn keys move the item grabbed last; Esc puts both back. Each move is the same one-item CDDA action
+## as one hand's (Hands): CDDA's weight, volume and throw rules decide, and a refusal shows its reason.
 ## Outside view: no hover, but a press on a door still grabs it. In a live game it also remembers which door
 ## crossed its threshold, so main.gd can answer the "Open where?" / "Close where?" prompt that CDDA's open /
 ## close asks (`want`, `answer_for`).
@@ -29,6 +35,21 @@ const CLICK_MS := 250           # a click on an item: let go this soon after the
 const CLICK_PX := 6.0           # ... with the mouse moved less than this, the wheel untouched: take it (as E)
 const TRAY_M := 0.55            # the desktop tray opens this far in front of the camera ...
 const TRAY_LOW := 0.12          # ... and this far under it, in view
+const HAND_ORDER: Array[String] = ["mouse", "mouse_r"]   # the mouse hands (HandButtons.HAND_IDS), the left first
+
+
+## One mouse hand's carry (slice 2b: one per button).
+class Carry:
+	var id := ""
+	var button := &"click"   # the action whose press grabbed it: its release lets go
+	var carry_m := 0.8       # how far in front of the camera it floats
+	var drop := {}           # what letting go does now (Hands.drop_on_ray)
+	var motion: Array = []   # [msec, pixels] per mouse motion event while carrying, newest last
+	var press_ms := -1       # when the press that picked it up came; -1 once it can't be a click
+
+	func _init(hand_id: String) -> void:
+		id = hand_id
+
 
 var world: WorldView
 var look_ray: LookRay
@@ -50,7 +71,7 @@ var hands: Hands:
 			_reach_fn = func() -> Variant: return reach.call() if reach.is_valid() else null
 			h.picker.reach = _reach_fn
 			h.refused.connect(func(id: String, _t: Dictionary, reason: String) -> void:
-				if id == "mouse":
+				if id in HAND_ORDER:
 					flash(reason, true))
 var item_hover := {}         # the item target under the pointer (Hands target), {} if none
 ## L8 (desktop): the tray the mouse looks into (ItemTray, made by main.gd). `loot_tray` on a lying container with
@@ -70,17 +91,33 @@ var cook: VrCook
 var cook_hover := {}         # the "+" line under the pointer (VrCook.line_on_ray), {} if none
 var _cook_ray: Array = []    # the ray that found it; E presses along it
 var _tray_mouse := -1        # the mouse mode before the tray opened; -1 while it is shut
-var _button := &"click"      # the action whose press grabbed what is held: its release lets go
+var _door_button := &"click"  # the action whose press grabbed the door leaf held: its release lets go
+var _door_hand := "mouse"     # the mouse hand holding that leaf
 var _reach_fn := Callable()  # what this controller gave hands.picker.reach
-var carry_m := 0.8           # how far in front of the camera a carried item floats
-var drop := {}               # carrying: what letting go does now (Hands.drop_on_ray)
+var _carries := {"mouse": Carry.new("mouse"), "mouse_r": Carry.new("mouse_r")}
+var _last := "mouse"         # the hand that grabbed last: the wheel and the turn keys move its item
+## The carry distance and drop of the hand that grabbed last (one hand: the mouse's).
+var carry_m: float:
+	get:
+		return _c().carry_m
+	set(v):
+		_c().carry_m = v
+var drop: Dictionary:
+	get:
+		return _c().drop
+	set(v):
+		_c().drop = v
 var _flash := ""
 var _flash_until := 0
 var _flash_bad := false
-var _motion: Array = []       # carrying: [msec, pixels] per mouse motion event, newest last
+## The flick samples of the hand that grabbed last ([msec, pixels] per mouse motion event, newest last).
+var _motion: Array:
+	get:
+		return _c().motion
+	set(v):
+		_c().motion = v
 ## () -> int msec, for tests; not set: Time.get_ticks_msec().
 var clock := Callable()
-var _press_ms := -1           # carrying: when the press that picked it up came; -1 once it can't be a click
 
 
 func _init(w: WorldView) -> void:
@@ -134,26 +171,68 @@ func flash(text: String, bad := false) -> void:
 	_flash_until = Time.get_ticks_msec() + FLASH_MS
 
 
-## Carrying an item with the mouse.
+func _c() -> Carry:
+	return _carries[_last]
+
+
+## The mouse hand a press of `button` grabs with (HandButtons.HAND_IDS; `click` and anything else: "mouse").
+static func hand_of(button: StringName) -> String:
+	return str(HandButtons.HAND_IDS.get(button, HAND_ORDER[0]))
+
+
+## Carrying an item with the mouse (either hand).
 func carrying() -> bool:
+	return not carrying_hands().is_empty()
+
+
+## The mouse hands carrying an item now, the left first.
+func carrying_hands() -> Array[Carry]:
+	var out: Array[Carry] = []
 	if hands == null:
-		return false
-	var h := hands.holding("mouse")
-	return not h.is_empty() and h["kind"] == "item"
+		return out
+	for id: String in HAND_ORDER:
+		var h := hands.holding(id)
+		if not h.is_empty() and h["kind"] == "item":
+			out.append(_carries[id])
+	return out
+
+
+## The hand a press of `button` grabs with holds something already (an item or a door leaf).
+func holds(button: StringName) -> bool:
+	_forget_freed_leaf()
+	var id := hand_of(button)
+	return (hands != null and not hands.holding(id).is_empty()) or (grabbed != null and _door_hand == id)
+
+
+## A held leaf freed since (its submap dropped, the door broken, the part replaced) is forgotten, and a mouse hand
+## holding it lets go: only the left hand is hovered each frame, so nothing else would clear the right one's. (A
+## freed object compares equal to null: is_instance_valid, not `!= null`.)
+func _forget_freed_leaf() -> void:
+	if not is_instance_valid(grabbed):
+		grabbed = null
+	if hands == null:
+		return
+	for id: String in HAND_ORDER:
+		var h := hands.holding(id)
+		if h.get("kind") == "door" and not is_instance_valid(h.get("node")):
+			hands.release(id, {})
 
 
 ## Per frame: hover outline, the pointer icon and its line, the carried item's place.
 ## `enabled`: first person, nothing else using the mouse.
 func update(cam: Camera3D, pt: Vector2, enabled: bool, captured: bool) -> void:
-	if grabbed != null and not is_instance_valid(grabbed):
-		grabbed = null
+	_forget_freed_leaf()
 	icon.at = pt
 	var text := ""
 	cook_hover = {}
 	if hands != null and cam != null and carrying():
-		_carry(cam, pt)
+		var held := carrying_hands()
+		for c: Carry in held:
+			var side := 0.0 if held.size() < 2 else HandButtons.CARRY_SIDE_M * (-1.0 if c.id == HAND_ORDER[0] else 1.0)
+			_carry(cam, pt, c, side)
 		icon.mode = GrabIcon.FIST
-		text = Hands.drop_hint(drop, world.tables) + "\nflick and let go: throw it"
+		var shown: Carry = _c() if held.has(_c()) else held[0]
+		text = Hands.drop_hint(shown.drop, world.tables) + "\nflick and let go: throw it"
 	elif hands != null:
 		var t := {}
 		if grabbed == null and enabled and cam != null:
@@ -203,18 +282,19 @@ func update(cam: Camera3D, pt: Vector2, enabled: bool, captured: bool) -> void:
 	icon.text = text
 
 
-## The carried item floats `carry_m` in front of the camera, or rests where the pointer meets a place it can go.
-func _carry(cam: Camera3D, pt: Vector2) -> void:
-	var held: ItemRef = hands.holding("mouse")["item"]
+## Hand `c`'s item floats `carry_m` in front of the camera (`side` metres to the camera's right: both hands
+## carrying), or rests where the pointer meets a place it can go (that very spot: where letting go puts it).
+func _carry(cam: Camera3D, pt: Vector2, c: Carry, side := 0.0) -> void:
+	var held: ItemRef = hands.holding(c.id)["item"]
 	var ray := ray_from(cam, pt)
 	var o: Vector3 = ray[0]
 	var d: Vector3 = ray[1]
-	drop = hands.drop_on_ray(o, d, held)
-	var pos := o + d * carry_m
-	var p: Variant = drop.get("point")
-	if drop.get("kind", "none") != "none" and p is Vector3 and o.distance_to(p) < carry_m:
+	c.drop = hands.drop_on_ray(o, d, held)
+	var pos := o + d * c.carry_m + cam.global_basis.x * side
+	var p: Variant = c.drop.get("point")
+	if c.drop.get("kind", "none") != "none" and p is Vector3 and o.distance_to(p) < c.carry_m:
 		pos = p as Vector3
-	hands.set_hand("mouse", Transform3D(cam.global_basis, pos))
+	hands.set_hand(c.id, Transform3D(cam.global_basis, pos))
 
 
 func _set_hover(h: Grabbable) -> void:
@@ -228,95 +308,121 @@ func _set_hover(h: Grabbable) -> void:
 
 
 ## Press on a leaf or an item grabs it, motion drags a leaf, release lets go; true when the event was used. `press`:
-## the action that grabs (click; in first person a hand button, HandButtons); its release lets go.
+## the action that grabs (click; in first person a hand button, HandButtons), with that button's hand (hand_of);
+## its release lets go. A hand that holds something already takes no more (the other button's hand still can).
 func handle_event(event: InputEvent, cam: Camera3D, pt: Vector2, press := &"click") -> bool:
-	if grabbed != null and not is_instance_valid(grabbed):
-		grabbed = null
-	if carrying():
-		return _carry_event(event, cam, pt)
+	_forget_freed_leaf()
+	if carrying() and _carry_event(event, cam, pt):
+		return true
 	if grabbed != null:
 		if event is InputEventMouseMotion and cam != null:
 			grabbed.drag_mouse((event as InputEventMouseMotion).relative, cam.global_basis)
 			return true
-		if event.is_action_released(_button):
+		if event.is_action_released(_door_button):
 			release()
 			return true
-		return false
 	if not InputActions.pressed(event, press):
 		return false
-	_button = press
+	if holds(press):
+		return true
+	var id := hand_of(press)
 	if hands != null:
 		if cam == null:
 			return false
 		var ray := ray_from(cam, pt)
 		var t := hands.find_on_ray(ray[0], ray[1], LookRay.MAX_M)
-		if t.is_empty() or not hands.grab("mouse", t):
+		if t.is_empty() or (t["kind"] == "door" and grabbed != null):
+			return false   # one door leaf at a time
+		if id != HAND_ORDER[0]:
+			hands.hover(HAND_ORDER[0], {})   # the outline the crosshair put on it (the next frame puts it back if need be)
+		if not hands.grab(id, t):
 			return false
 		if t["kind"] == "door":
 			grabbed = t["node"]
+			_door_button = press
+			_door_hand = id
 		else:
-			carry_m = clampf(float(t["dist"]), CARRY_MIN_M + 0.1, 1.2)
+			var c: Carry = _carries[id]
+			c.button = press
+			c.carry_m = clampf(float(t["dist"]), CARRY_MIN_M + 0.1, 1.2)
+			c.motion.clear()
+			c.press_ms = now_ms()
+			_last = id
 			item_hover = {}
-			_motion.clear()
-			_press_ms = now_ms()
 		return true
+	if grabbed != null:
+		return false
 	var p := pick(cam, pt)
 	if p.is_empty():
 		return false
 	grabbed = p[0]
+	_door_button = press
+	_door_hand = id
 	grabbed.begin_grab(p[1])
 	grabbed.set_highlight(true)
 	return true
 
 
+## A carrying hand's events: its button's release lets go, the wheel and the turn keys move the item grabbed last,
+## Esc puts both back; motion is only noted (a flick). True when used; a free hand's press goes on.
 func _carry_event(event: InputEvent, cam: Camera3D, pt: Vector2) -> bool:
 	var now := now_ms()
+	var held := carrying_hands()
 	if event is InputEventMouseMotion:   # the look still turns: only noted, for a flick
-		_motion.append([now, (event as InputEventMouseMotion).relative.length()])
-		if _motion.size() > MAX_MOTION:
-			_motion.pop_front()
+		for c: Carry in held:
+			c.motion.append([now, (event as InputEventMouseMotion).relative.length()])
+			if c.motion.size() > MAX_MOTION:
+				c.motion.pop_front()
 		return false
-	if event.is_action_released(_button):
-		var sq: Variant = throw_square(cam, pt) if flick_speed(now) >= FLICK_PX_S else null
-		var quick := _press_ms >= 0 and now - _press_ms <= CLICK_MS and _moved_px() < CLICK_PX
-		_motion.clear()
-		_press_ms = -1
-		var t := hands.holding("mouse")
-		if quick and t.get("item") is ItemRef and not (t["item"] as ItemRef).carried:
-			hands.cancel("mouse")   # a click, not a carry: back where it lay, then taken as E takes it
-			if not hands.take("mouse", t, "pack"):
-				flash("You can't take that now.", true)
-		elif sq is Vector3i:
-			if hands.throw("mouse", sq) == "":
-				flash("You can't throw that.", true)
-		else:
-			hands.release("mouse", drop)
-		drop = {}
-		return true
-	if InputActions.pressed(event, &"carry_farther") or InputActions.pressed(event, &"carry_closer") \
-			or InputActions.pressed(event, &"carry_turn_left") or InputActions.pressed(event, &"carry_turn_right"):
-		_press_ms = -1   # moved on purpose: letting go puts it down
-	if InputActions.pressed(event, &"carry_farther"):
-		carry_m = minf(carry_m + CARRY_STEP_M, CARRY_MAX_M)
-	elif InputActions.pressed(event, &"carry_closer"):
-		carry_m = maxf(carry_m - CARRY_STEP_M, CARRY_MIN_M)
-	elif InputActions.pressed(event, &"carry_turn_left"):
-		hands.turn_held("mouse", TURN_STEP)
-	elif InputActions.pressed(event, &"carry_turn_right"):
-		hands.turn_held("mouse", -TURN_STEP)
-	elif event is InputEventKey and (event as InputEventKey).pressed \
+	for c: Carry in held:
+		if event.is_action_released(c.button):
+			_let_go(c, cam, pt, now)
+			return true
+	if event is InputEventKey and (event as InputEventKey).pressed \
 			and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
-		hands.cancel("mouse")
-		drop = {}
-	elif not InputActions.pressed(event, _button):
-		return false
+		for c: Carry in held:
+			hands.cancel(c.id)
+			c.drop = {}
+		return true
+	var last: Carry = _c() if held.has(_c()) else held[0]
+	if InputActions.pressed(event, &"carry_farther"):
+		last.carry_m = minf(last.carry_m + CARRY_STEP_M, CARRY_MAX_M)
+	elif InputActions.pressed(event, &"carry_closer"):
+		last.carry_m = maxf(last.carry_m - CARRY_STEP_M, CARRY_MIN_M)
+	elif InputActions.pressed(event, &"carry_turn_left"):
+		hands.turn_held(last.id, TURN_STEP)
+	elif InputActions.pressed(event, &"carry_turn_right"):
+		hands.turn_held(last.id, -TURN_STEP)
+	else:
+		return held.any(func(c: Carry) -> bool: return InputActions.pressed(event, c.button))
+	last.press_ms = -1   # moved on purpose: letting go puts it down
 	return true
 
 
-## Pixels the mouse moved since the press (the motion kept while carrying).
-func _moved_px() -> float:
+## Hand `c` lets go: a quick click takes the item into the pack (as E), a flick throws it at the square the pointer
+## is on, else it goes where the pointer points (its drop).
+func _let_go(c: Carry, cam: Camera3D, pt: Vector2, now: int) -> void:
+	var sq: Variant = throw_square(cam, pt) if flick_speed(now, c) >= FLICK_PX_S else null
+	var quick := c.press_ms >= 0 and now - c.press_ms <= CLICK_MS and _moved_px(c) < CLICK_PX
+	c.motion.clear()
+	c.press_ms = -1
+	var t := hands.holding(c.id)
+	if quick and t.get("item") is ItemRef and not (t["item"] as ItemRef).carried:
+		hands.cancel(c.id)   # a click, not a carry: back where it lay, then taken as E takes it
+		if not hands.take(c.id, t, "pack"):
+			flash("You can't take that now.", true)
+	elif sq is Vector3i:
+		if hands.throw(c.id, sq) == "":
+			flash("You can't throw that.", true)
+	else:
+		hands.release(c.id, c.drop)
+	c.drop = {}
+
+
+## Pixels the mouse moved since hand `c`'s press (null: the hand that grabbed last).
+func _moved_px(c: Carry = null) -> float:
 	var px := 0.0
-	for m: Array in _motion:
+	for m: Array in (c if c != null else _c()).motion:
 		px += float(m[1])
 	return px
 
@@ -326,10 +432,11 @@ func now_ms() -> int:
 	return int(clock.call()) if clock.is_valid() else Time.get_ticks_msec()
 
 
-## How fast the mouse moved over the last FLICK_MS before `now` (pixels a second).
-func flick_speed(now: int) -> float:
+## How fast the mouse moved over the last FLICK_MS before `now` (pixels a second), while hand `c` carried (null:
+## the hand that grabbed last).
+func flick_speed(now: int, c: Carry = null) -> float:
 	var px := 0.0
-	for m: Array in _motion:
+	for m: Array in (c if c != null else _c()).motion:
 		if now - int(m[0]) <= FLICK_MS:
 			px += float(m[1])
 	return px * 1000.0 / FLICK_MS
@@ -500,10 +607,11 @@ func take_hover(where := "pack") -> bool:
 	return true
 
 
+## Lets go of the door leaf held.
 func release() -> void:
 	if is_instance_valid(grabbed):
-		if hands != null and not hands.holding("mouse").is_empty():
-			hands.release("mouse", {})
+		if hands != null and hands.holding(_door_hand).get("kind") == "door":
+			hands.release(_door_hand, {})
 		else:
 			grabbed.end_grab()
 		grabbed.set_highlight(grabbed == hover)

@@ -1,5 +1,7 @@
 extends SceneTree
 ## Headless combat in the test range through main and the real DLL, monsters frozen, at noon:
+##  0. Mouse slice 2b, both hands empty: RMB held carries a rock, LMB held then a stick too (one in each hand);
+##     letting go of each puts it on its own square beside the player (CDDA's take and drop, one item each).
 ##  1. Q wields the kit's Glock (CDDA's wield list, answered in RequestUI), F aims at a zombie three squares ahead
 ##     and F again fires at the screen centre: the crosshair flies the shot (one kick), a projectile leaves the
 ##     player, the gun has a round less.
@@ -108,6 +110,12 @@ func _run() -> void:
 	_check(await _op(_cp.set_time, "Time 12:00") == "", "time set to noon")
 	if _main.key_menu.visible:
 		_main.key_menu.close()
+	if DisplayServer.get_name() != "headless":   # a real screen captures the mouse only in the focused window
+		DisplayServer.window_move_to_foreground()
+		var focused := await _until(func() -> bool: return DisplayServer.window_is_focused(), 5000, false)
+		_check(focused, "the game window has the focus (a real-screen run needs it: else the mouse isn't captured)")
+	if _live.state == "running":
+		await _hand_carry_live()
 	if _live.state == "running":
 		await _gun_live()
 	if _live.state == "running":
@@ -287,6 +295,104 @@ func _eyes_there() -> void:
 		var d := _main.world.coords.ms_center_to_world(_main.world.snapshot.player_pos) - cam.global_position
 		return Vector2(d.x, d.z).length() < 0.2
 	await _until(there, 5000, false)
+
+
+## 0 (mouse slice 2b): both hands empty, a rock and a stick in front: RMB held on the rock carries it, LMB held on the
+## stick carries that too; facing the square to the left, letting go of RMB puts the rock there, then facing the one
+## to the right, letting go of LMB puts the stick there. Each let-go is one item's take and drop by CDDA; the other
+## hand keeps its item meanwhile. On a real screen the two carried items are saved as hand_carry_two.png.
+func _hand_carry_live() -> void:
+	var held: Dictionary = _main.hud_data.held
+	if held.get("main") != null or held.get("off") != null:
+		_check(false, "hands 2b: both hands empty to begin (%s)" % [held])
+		return
+	var me0: Vector3i = _main.world.snapshot.player_pos
+	var back0 := _ahead(3, 0)
+	var rock := _cp.tables.index_of("itype", "rock")
+	var stick := _cp.tables.index_of("itype", "stick")
+	if stick < 0:
+		stick = rock
+	var from := {"rock": _ahead(1, -1), "stick": _ahead(1, 1)}
+	var to := {"rock": _ahead(0, -1), "stick": _ahead(0, 1)}
+	var types := {"rock": rock, "stick": stick}
+	var uids := {}
+	for k: String in ["rock", "stick"]:
+		_check(await _op_id(_live.range_spawn_item(types[k], 1, from[k]), "Spawn %s" % k) == "", "a %s at %s" % [k, from[k]])
+		var lies := func() -> bool: return _item_on(from[k], types[k]) > 0 \
+				and not _main.world.item_slot(_item_on(from[k], types[k])).is_empty()
+		await _until(lies, OP_TIMEOUT_MS, true)
+		uids[k] = _item_on(from[k], types[k])
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	await _eyes_there()   # the camera still glides into the eyes after the boot
+	var hands: Hands = _main.grab.hands
+	var plans := []
+	var grabbed := []
+	var diag := []
+	for k: String in ["rock", "stick"]:
+		var button := HandButtons.RIGHT if k == "rock" else HandButtons.LEFT
+		var slot := _main.world.item_slot(int(uids[k]))
+		if slot.is_empty():
+			break
+		await _face_point(slot[3])
+		plans.append(_main._hand_plan(button)[0])
+		var cam := _main.get_viewport().get_camera_3d()
+		for pt: Vector2 in [_main._pointer(), _main.get_viewport().get_visible_rect().size / 2.0]:   # (what the ray meets)
+			var ray: Array = _main.grab.ray_from(cam, pt)
+			var on := hands.find_on_ray(ray[0], ray[1], LookRay.MAX_M)
+			diag.append([k, pt, on.get("kind", ""), int((on["item"] as ItemRef).uid) if on.get("item") is ItemRef else -1,
+					-cam.global_basis.z.dot((slot[3] - cam.global_position).normalized()), cam.global_position.distance_to(slot[3])])
+		await _mouse(MOUSE_BUTTON_RIGHT if k == "rock" else MOUSE_BUTTON_LEFT, true)
+		var t: Dictionary = hands.holding(GrabController.hand_of(button))
+		grabbed.append(int((t["item"] as ItemRef).uid) if t.get("item") is ItemRef else -1)
+	var both := grabbed == [uids.get("rock"), uids.get("stick")] and _main.grab.carrying_hands().size() == 2
+	_check(plans == ["grab", "grab"] and both,
+			"hands 2b: RMB held carries the rock, LMB held then the stick too (plans %s, held %s of %s; pointer and ray %s)" % [plans, grabbed, uids, diag])
+	await _face_point(_main.world.coords.ms_center_to_world(to["rock"]))
+	await _shot("hand_carry_two")
+	await create_timer(GrabController.CLICK_MS / 1000.0 + 0.3).timeout   # held a while: a carry, not a click
+	var drops := [str(_main.grab._carries["mouse_r"].drop)]
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	var rock_down := await _until(func() -> bool: return _item_on(to["rock"], rock) > 0 and _in_loop(), OP_TIMEOUT_MS, false)
+	var stick_kept: bool = _main.grab.holds(HandButtons.LEFT) and not _main.grab.holds(HandButtons.RIGHT)
+	drops.append(_main.grab.icon.text)
+	await _face_point(_main.world.coords.ms_center_to_world(to["stick"]))
+	drops.append(str(_main.grab._carries["mouse"].drop))
+	await _mouse(MOUSE_BUTTON_LEFT, false)
+	var stick_down := await _until(func() -> bool: return _item_on(to["stick"], stick) > 0 and _in_loop(), OP_TIMEOUT_MS,
+			false)
+	_check(both and rock_down and stick_kept and stick_down and not _main.grab.carrying(),
+			("hands 2b: letting go of RMB puts the rock at %s (%s) while LMB keeps the stick (%s); letting go of LMB puts "
+			+ "the stick at %s (%s); drops %s, rock at %s, stick at %s") % [to["rock"], rock_down, stick_kept, to["stick"],
+			stick_down, drops, _item_on(from["rock"], rock), _item_on(from["stick"], stick)])
+	if _main.grab.carrying():
+		root.push_input(_esc_key())
+	if _main.world.snapshot.player_pos == me0 or await _teleport(me0):
+		await _face(back0, CHEST_M)
+
+
+## The uid of an item of `itype` lying on square `sq` (the snapshot's handles), -1 if none.
+func _item_on(sq: Vector3i, itype: int) -> int:
+	var sm: Snapshot.Submap = _main.world.snapshot.submaps.get(CddaCoords.ms_to_sm(sq))
+	if sm == null:
+		return -1
+	var h := sm.handles
+	for i in range(0, h.size() - Snapshot.HANDLE_STRIDE + 1, Snapshot.HANDLE_STRIDE):
+		if h[i] == ItemActions.tile_of(sq) and h[i + 2] == itype:
+			return h[i + 1]
+	return -1
+
+
+## Points the first-person camera at the point `p`: again from where the eyes are then (they move as the head
+## turns), until the crosshair is on it.
+func _face_point(p: Vector3) -> void:
+	var cam := _main.get_viewport().get_camera_3d()
+	for i in 5:
+		var d := p - cam.global_position
+		if i > 0 and -cam.global_basis.z.dot(d.normalized()) > 0.99995:
+			return
+		_main.fp.set_look(atan2(-d.x, -d.z), atan2(d.y, Vector2(d.x, d.z).length()))
+		await process_frame
+		await process_frame
 
 
 ## 2a: a lighter (a tool) in the main hand, beside the hub's lit fireplace: an RMB click at it asks CDDA's examine

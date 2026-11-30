@@ -1446,8 +1446,8 @@ func _live_action(event: InputEvent) -> bool:
 
 
 ## First person, a view that captures the mouse: a hand button's press (HandButtons) does what that hand's plan says
-## (_hand_plan); true when the event was a hand button's press (also when ignored: while one hand holds something
-## the other waits, slice 2b). Its release and the motion go on to the grab.
+## (_hand_plan); true when the event was a hand button's press (also when ignored: that button's hand holds
+## something already, slice 2b, while the other one is free). Its release and the motion go on to the grab.
 func _hand_button(event: InputEvent) -> bool:
 	if not (_fp_active() and CursorMode.captures(view_mode)) or world.snapshot == null \
 			or _cursor_screen() or _cursor_panel():
@@ -1458,9 +1458,11 @@ func _hand_button(event: InputEvent) -> bool:
 			button = b
 	if button == StringName():
 		return false
-	if grab.carrying() or grab.grabbed != null or _aim_hold or (live != null and (not _in_main_loop()
-			or live.queued_actions() > 0)):
-		return true   # one hand holds something (slice 2b: one in each), aiming, or the game is busy: it waits
+	if grab.holds(button) or _aim_hold or (live != null and (not _in_main_loop() or live.queued_actions() > 0)) \
+			or (not grab.ask.is_empty() and Time.get_ticks_msec() <= int(grab.ask["until"])):
+		# that hand holds something already (the other one may grab), aiming, the game is busy, or the other hand's
+		# door is on its way open or shut (its prompt is answered for it: GrabController.want)
+		return true
 	var plan := _hand_plan(button)
 	if plan[0] == "grab" and grab.handle_event(event, get_viewport().get_camera_3d(), _pointer(), button):
 		return true
