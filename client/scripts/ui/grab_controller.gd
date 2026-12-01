@@ -44,7 +44,7 @@ class Carry:
 	var button := &"click"   # the action whose press grabbed it: its release lets go
 	var carry_m := 0.8       # how far in front of the camera it floats
 	var drop := {}           # what letting go does now (Hands.drop_on_ray)
-	var motion: Array = []   # [msec, pixels] per mouse motion event while carrying, newest last
+	var motion: Array = []   # [msec, pixels, a leaf dragged] per mouse motion event while carrying, newest last
 	var press_ms := -1       # when the press that picked it up came; -1 once it can't be a click
 
 	func _init(hand_id: String) -> void:
@@ -110,7 +110,8 @@ var drop: Dictionary:
 var _flash := ""
 var _flash_until := 0
 var _flash_bad := false
-## The flick samples of the hand that grabbed last ([msec, pixels] per mouse motion event, newest last).
+## The flick samples of the hand that grabbed last ([msec, pixels, a leaf dragged] per mouse motion event, newest
+## last).
 var _motion: Array:
 	get:
 		return _c().motion
@@ -364,13 +365,15 @@ func handle_event(event: InputEvent, cam: Camera3D, pt: Vector2, press := &"clic
 
 
 ## A carrying hand's events: its button's release lets go, the wheel and the turn keys move the item grabbed last,
-## Esc puts both back; motion is only noted (a flick). True when used; a free hand's press goes on.
+## Esc puts both back; motion is only noted (how far it moved, and for a flick), marked when it drags a door leaf in
+## the other hand: that push is no throw (flick_speed leaves it out), though it still moved (no click). True when
+## used; a free hand's press goes on.
 func _carry_event(event: InputEvent, cam: Camera3D, pt: Vector2) -> bool:
 	var now := now_ms()
 	var held := carrying_hands()
-	if event is InputEventMouseMotion:   # the look still turns: only noted, for a flick
+	if event is InputEventMouseMotion:   # the look still turns: only noted
 		for c: Carry in held:
-			c.motion.append([now, (event as InputEventMouseMotion).relative.length()])
+			c.motion.append([now, (event as InputEventMouseMotion).relative.length(), grabbed != null])
 			if c.motion.size() > MAX_MOTION:
 				c.motion.pop_front()
 		return false
@@ -433,11 +436,11 @@ func now_ms() -> int:
 
 
 ## How fast the mouse moved over the last FLICK_MS before `now` (pixels a second), while hand `c` carried (null:
-## the hand that grabbed last).
+## the hand that grabbed last); a door leaf's drag in the other hand left out.
 func flick_speed(now: int, c: Carry = null) -> float:
 	var px := 0.0
 	for m: Array in (c if c != null else _c()).motion:
-		if now - int(m[0]) <= FLICK_MS:
+		if now - int(m[0]) <= FLICK_MS and not (m.size() > 2 and m[2]):
 			px += float(m[1])
 	return px * 1000.0 / FLICK_MS
 
