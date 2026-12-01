@@ -517,6 +517,8 @@ func _walk_beside(place: Vector3i, stand: Vector3i) -> Array:
 		_live.queue_action(Main.OCT_ACTIONS[Main.OCT_STEPS.find(Vector2i(signi(g.x), signi(g.y)))])
 		await _until(func() -> bool: return _main.world.snapshot.player_pos != at and _in_loop(), ASK_TIMEOUT_MS, true)
 		path.append(_main.world.snapshot.player_pos)
+		if _main.world.snapshot.player_pos == at:   # the step not taken (into a fire, say: answered no)
+			break
 	var off: Vector3i = gap.call()
 	return [off.z == 0 and maxi(absi(off.x), absi(off.y)) == 1, path]
 
@@ -605,14 +607,23 @@ func _hand_tool_live() -> void:
 	var me0: Vector3i = _main.world.snapshot.player_pos
 	var back0 := _ahead(3, 0)
 	var place: Variant = _ter_near(hearth, me0, 30, true) if hearth >= 0 else null
-	var stands: Array[Vector3i] = []   # free floor around it, straight sides first
+	var stands: Array[Vector3i] = []   # free floor around it, not burning: straight sides first, then with no field
+	var fires: Array[Vector3i] = []
 	if place is Vector3i:
+		var warm: Array[Vector3i] = []   # its hot air on them: the teleport sets you down off it, then a step in
+		var burning: Array[Vector3i] = []   # shown in the check: a fire beside a fireplace shouldn't happen
 		for d: Vector3i in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -1, 0),
 				Vector3i(1, 1, 0), Vector3i(-1, 1, 0), Vector3i(1, -1, 0), Vector3i(-1, -1, 0)]:
 			var q: Vector3i = place + d
+			var on := _fields_on(q)
+			var fire := on.any(func(f: String) -> bool: return f.begins_with("fd_fire"))
+			if fire:
+				burning.append(q)
 			if _main.world.catalog.style_for(_ter_at(q)).kind == TerrainCatalog.Kind.FLOOR \
-					and _ter_at(q, true) <= 0 and _main.world.snapshot.creature_at(q) == null:
-				stands.append(q)
+					and _ter_at(q, true) <= 0 and _main.world.snapshot.creature_at(q) == null and not fire:
+				(stands if on.is_empty() else warm).append(q)
+		stands.append_array(warm)
+		fires = burning
 	if lighter < 0 or stands.is_empty() or not _live.can_teleport():
 		print("  (the tool click not tried: %s)" % ("no lighter" if lighter < 0 else "no fireplace with a free square"
 				if stands.is_empty() else "no teleport cheat"))
@@ -621,9 +632,14 @@ func _hand_tool_live() -> void:
 	if not await _wield("lighter", "lighter"):
 		return
 	# the range's teleport sets you down a few steps off a square beside a fire: then walk up to it
-	var went: Array = await _walk_beside(place, stands[0])
+	var went: Array = [false, []]
+	for stand: Vector3i in stands.slice(0, 3):   # a step there refused (a fire came): the next side
+		went = await _walk_beside(place, stand)
+		if went[0]:
+			break
 	var beside: bool = went[0]
-	_check(beside, "beside the fireplace at %s (teleported, then walked %s)" % [place, went[1]])
+	_check(beside, "beside the fireplace at %s (teleported, then walked %s%s)" % [place, went[1],
+			"; burning beside it, not stood on: %s" % [fires] if not fires.is_empty() else ""])
 	if not beside:
 		await _teleport(me0)
 		return
@@ -819,6 +835,21 @@ func _ter_at(p: Vector3i, furn := false) -> int:
 	var i := l.y * CddaCoords.SEEX + l.x
 	var ids := sm.furn if furn else sm.ter
 	return ids[i] if i >= 0 and i < ids.size() else -1
+
+
+## The fields on `p` in the current snapshot (their CDDA ids, with the intensity), [] when none or not in it.
+func _fields_on(p: Vector3i) -> Array[String]:
+	var on: Array[String] = []
+	var sm: Snapshot.Submap = _main.world.snapshot.submaps.get(CddaCoords.ms_to_sm(p))
+	if sm == null:
+		return on
+	var l := CddaCoords.ms_to_local(p)
+	var i := l.y * CddaCoords.SEEX + l.x
+	for j in range(0, sm.fields.size() - Snapshot.FIELD_STRIDE + 1, Snapshot.FIELD_STRIDE):
+		if sm.fields[j] == i:
+			var d: IdTables.Def = _main.world.tables.def_at("field", sm.fields[j + 1])
+			on.append("%s %d" % [d.id if d != null else "?", sm.fields[j + 2]])
+	return on
 
 
 ## The nearest square on `near`'s level within `r` squares (Chebyshev) whose terrain (`furn`: furniture) is `ter`,
@@ -1153,6 +1184,8 @@ func _answer_prompt() -> void:
 		a = {"id": id, "action": "YES" if "YES" in acts else acts[0]}
 		if req.get("context", "") == "CANCEL_ACTIVITY_OR_IGNORE_QUERY":   # "Stop reloading?": go on
 			a = {"id": id, "action": "IGNORE" if "IGNORE" in acts else "NO"}
+		elif str(req.get("text", "")).contains("Really step") and "NO" in acts:   # into a fire, say: never walk
+			a = {"id": id, "action": "NO"}   # the player into harm (burnt, every later check is off)
 	elif req.get("kind", "") == "menu" and (str(req.get("title", "")) + str(req.get("text", ""))).contains("wielding"):
 		for en: Variant in req.get("entries", []):   # "Stop wielding X?": the first way offered
 			if en is Dictionary and en.get("enabled", false):

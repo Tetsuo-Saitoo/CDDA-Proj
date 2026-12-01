@@ -1731,17 +1731,28 @@ func _try_key(action: StringName, want: String, ev: InputEventKey = null) -> voi
 	if ev == null:
 		_check(false, label + ": has a key")
 		return
-	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing()
+	# nothing of an earlier key's still on the way (the bridge holds a queued action while the game is paused: it
+	# would be taken later, its prompt answering the wrong check)
+	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing() \
+			and _live.queued_actions() == 0
 	if not await _until(in_loop, ASK_TIMEOUT_MS, false):
-		_check(false, label + ": the game is in its main loop first (%s)" % [_live.request])
+		_check(false, label + ": the game is in its main loop first, nothing queued (%s; %d queued)" % [_live.request,
+				_live.queued_actions()])
 		return
 	var msgs := _messages.size()
 	root.push_input(ev)
 	var asked := func() -> bool: return not _main._in_main_loop() or _messages.size() > msgs
 	await _until(asked, ASK_TIMEOUT_MS, false)
+	if _main._in_main_loop() and _live.queued_actions() > 0:   # still held: wait for CDDA to take it
+		var taken := func() -> bool: return not _main._in_main_loop() or _live.queued_actions() == 0
+		await _until(taken, ASK_TIMEOUT_MS, false)
+		await _until(asked, SETTLE_MS, false)
 	if _main._in_main_loop() and _messages.size() > msgs:   # a message first: a prompt may still follow
 		var prompt := func() -> bool: return not _main._in_main_loop()
 		await _until(prompt, SETTLE_MS, false)
+	if _main._in_main_loop() and _live.queued_actions() > 0:
+		_check(false, label + ": CDDA takes the key's action (still queued after %d s)" % [2 * ASK_TIMEOUT_MS / 1000])
+		return
 	if _main._in_main_loop():
 		var said := " / ".join(_messages.slice(msgs)) if _messages.size() > msgs else "nothing"
 		_seen.append("%s: no prompt; said %s" % [label, said.left(160)])
