@@ -395,6 +395,33 @@ func _test_two_hands(root: Node) -> void:
 	ctl.update(cam, mid, true, true)
 	_check.call(held_leaf and was_held and not ctl.holds(HandButtons.RIGHT) and _hands.holding("mouse_r").is_empty()
 			and ctl.grabbed == null, "hands 2b: a leaf freed while RMB drags it: the right hand lets go, RMB is free again")
+	var g2 := Grabbable.new()   # RMB holds a leaf while LMB carries the bag: a drag goes to the leaf, is no flick
+	g2.leaf = MeshInstance3D.new()
+	g2.add_child(g2.leaf)
+	root.add_child(g2)
+	var leaf2 := {"kind": "door", "node": g2, "item": null, "square": P, "point": Vector3.ZERO, "dist": 1.0, "name": "door"}
+	var held2 := _hands.grab("mouse_r", leaf2)
+	g2.grabbed = false   # (a bare leaf has no world to swing in: drag_mouse does nothing)
+	ctl.grabbed = g2
+	ctl._door_hand = "mouse_r"
+	ctl._door_button = HandButtons.RIGHT
+	cam.look_at_from_position(eye, _mid(bag))
+	var carried2 := ctl.handle_event(press.call(MOUSE_BUTTON_LEFT, true), cam, mid, HandButtons.LEFT)
+	var push := InputEventMouseMotion.new()
+	push.relative = Vector2(0, -200)
+	var pushed := true
+	for i in 3:
+		pushed = ctl.handle_event(push, cam, mid) and pushed
+	_check.call(held2 and carried2 and _uid(_hands.holding("mouse")) == bag and pushed
+			and ctl.flick_speed(ms[0], ctl._carries["mouse"]) == 0.0,
+			"hands 2b: RMB holds a leaf, LMB carries the bag: a drag moves the leaf and is no flick")
+	_seen.clear()
+	var let_go := ctl.handle_event(press.call(MOUSE_BUTTON_LEFT, false), cam, mid)   # at once: neither a throw nor a click
+	ctl.release()
+	_check.call(let_go and not ctl.carrying() and not _carried(bag) and _seen.is_empty()
+			and _handle(SE, _it["bag_canvas"]) == bag and ctl.grabbed == null and _hands.holding("mouse_r").is_empty(),
+			"hands 2b: LMB let go right after that drag: not thrown, not taken as a click (the mouse moved), back (%s)" % [_seen])
+	g2.free()
 	_hands.refused.emit("mouse_r", {}, "That's too heavy.")
 	ctl.update(cam, mid, true, true)
 	_check.call(ctl.icon.text == "That's too heavy." and ctl.icon.bad, "hands 2b: a refusal to the right hand flashes its reason")

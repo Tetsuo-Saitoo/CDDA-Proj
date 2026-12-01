@@ -1,7 +1,9 @@
 extends SceneTree
 ## Headless combat in the test range through main and the real DLL, monsters frozen, at noon:
 ##  0. Mouse slice 2b, both hands empty: RMB held carries a rock, LMB held then a stick too (one in each hand);
-##     letting go of each puts it on its own square beside the player (CDDA's take and drop, one item each).
+##     Esc puts both back (nothing taken or sent); carried again, letting go of each puts it on its own square beside
+##     the player (CDDA's take and drop, one item each). Then beside the hub's door: RMB holds its leaf while LMB
+##     carries a rock; the drag opens it (CDDA), the rock is put down, not thrown, and each hand lets go.
 ##  1. Q wields the kit's Glock (CDDA's wield list, answered in RequestUI), F aims at a zombie three squares ahead
 ##     and F again fires at the screen centre: the crosshair flies the shot (one kick), a projectile leaves the
 ##     player, the gun has a round less.
@@ -116,6 +118,8 @@ func _run() -> void:
 		_check(focused, "the game window has the focus (a real-screen run needs it: else the mouse isn't captured)")
 	if _live.state == "running":
 		await _hand_carry_live()
+	if _live.state == "running":
+		await _hand_door_live()
 	if _live.state == "running":
 		await _gun_live()
 	if _live.state == "running":
@@ -298,9 +302,10 @@ func _eyes_there() -> void:
 
 
 ## 0 (mouse slice 2b): both hands empty, a rock and a stick in front: RMB held on the rock carries it, LMB held on the
-## stick carries that too; facing the square to the left, letting go of RMB puts the rock there, then facing the one
-## to the right, letting go of LMB puts the stick there. Each let-go is one item's take and drop by CDDA; the other
-## hand keeps its item meanwhile. On a real screen the two carried items are saved as hand_carry_two.png.
+## stick carries that too. Esc puts both back: each lies once where it lay, shown, not taken, nothing sent to CDDA.
+## Carried again: facing the square to the left, letting go of RMB puts the rock there, then facing the one to the
+## right, letting go of LMB puts the stick there. Each let-go is one item's take and drop by CDDA; the other hand
+## keeps its item meanwhile. On a real screen the two carried items are saved as hand_carry_two.png.
 func _hand_carry_live() -> void:
 	var held: Dictionary = _main.hud_data.held
 	if held.get("main") != null or held.get("off") != null:
@@ -324,31 +329,28 @@ func _hand_carry_live() -> void:
 		uids[k] = _item_on(from[k], types[k])
 	await _until(_in_loop, ASK_TIMEOUT_MS, false)
 	await _eyes_there()   # the camera still glides into the eyes after the boot
-	var hands: Hands = _main.grab.hands
-	var plans := []
-	var grabbed := []
-	var diag := []
-	for k: String in ["rock", "stick"]:
-		var button := HandButtons.RIGHT if k == "rock" else HandButtons.LEFT
-		var slot := _main.world.item_slot(int(uids[k]))
-		if slot.is_empty():
-			break
-		await _face_point(slot[3])
-		plans.append(_main._hand_plan(button)[0])
-		var cam := _main.get_viewport().get_camera_3d()
-		for pt: Vector2 in [_main._pointer(), _main.get_viewport().get_visible_rect().size / 2.0]:   # (what the ray meets)
-			var ray: Array = _main.grab.ray_from(cam, pt)
-			var on := hands.find_on_ray(ray[0], ray[1], LookRay.MAX_M)
-			diag.append([k, pt, on.get("kind", ""), int((on["item"] as ItemRef).uid) if on.get("item") is ItemRef else -1,
-					-cam.global_basis.z.dot((slot[3] - cam.global_position).normalized()), cam.global_position.distance_to(slot[3])])
-		await _mouse(MOUSE_BUTTON_RIGHT if k == "rock" else MOUSE_BUTTON_LEFT, true)
-		var t: Dictionary = hands.holding(GrabController.hand_of(button))
-		grabbed.append(int((t["item"] as ItemRef).uid) if t.get("item") is ItemRef else -1)
-	var both := grabbed == [uids.get("rock"), uids.get("stick")] and _main.grab.carrying_hands().size() == 2
-	_check(plans == ["grab", "grab"] and both,
-			"hands 2b: RMB held carries the rock, LMB held then the stick too (plans %s, held %s of %s; pointer and ray %s)" % [plans, grabbed, uids, diag])
+	var first := await _grab_pair(uids)
+	_check(first["ok"], "hands 2b: RMB held carries the rock, LMB held then the stick too (%s of %s)" % [first, uids])
 	await _face_point(_main.world.coords.ms_center_to_world(to["rock"]))
 	await _shot("hand_carry_two")
+	var acts0: int = _main.grab.hands.actions.pending_count()
+	root.push_input(_esc_key())
+	await _mouse(MOUSE_BUTTON_RIGHT, false)   # the buttons let go after Esc: nothing to let go of
+	await _mouse(MOUSE_BUTTON_LEFT, false)
+	await create_timer(1.0).timeout   # anything sent by mistake would land meanwhile
+	var lying := [_count_on(from["rock"], rock), _count_on(from["stick"], stick), _count_on(to["rock"], rock),
+			_count_on(to["stick"], stick)]
+	var same: bool = _item_on(from["rock"], rock) == uids["rock"] and _item_on(from["stick"], stick) == uids["stick"]
+	var shown: bool = not _main.world.hidden_items.has(uids["rock"]) and not _main.world.hidden_items.has(uids["stick"])
+	var taken: bool = _carried(uids["rock"]) or _carried(uids["stick"])
+	var sent: int = _main.grab.hands.actions.pending_count() - acts0
+	_check(first["ok"] and not _main.grab.carrying() and lying == [1, 1, 0, 0] and same and shown and not taken
+			and sent == 0 and _in_loop(),
+			("hands 2b: both hands carrying, Esc puts both back: each lies once where it lay (%s), the same item (%s), "
+			+ "shown (%s), not taken (%s), nothing sent (%d)") % [lying, same, shown, not taken, sent])
+	var again := await _grab_pair(uids)
+	var both: bool = again["ok"]
+	await _face_point(_main.world.coords.ms_center_to_world(to["rock"]))
 	await create_timer(GrabController.CLICK_MS / 1000.0 + 0.3).timeout   # held a while: a carry, not a click
 	var drops := [str(_main.grab._carries["mouse_r"].drop)]
 	await _mouse(MOUSE_BUTTON_RIGHT, false)
@@ -366,8 +368,207 @@ func _hand_carry_live() -> void:
 			stick_down, drops, _item_on(from["rock"], rock), _item_on(from["stick"], stick)])
 	if _main.grab.carrying():
 		root.push_input(_esc_key())
+	await _back_to(me0, back0)
+
+
+## RMB held on the rock, then LMB held on the stick, each faced first (uids: "rock", "stick"): `ok` when both are
+## carried, each in its button's hand; `plans` (_hand_plan per button), `held` (the uid each hand holds, -1 none),
+## `rays` (the uid the crosshair's ray met before each press).
+func _grab_pair(uids: Dictionary) -> Dictionary:
+	var hands: Hands = _main.grab.hands
+	var out := {"plans": [], "held": [], "rays": []}
+	for k: String in ["rock", "stick"]:
+		var button := HandButtons.RIGHT if k == "rock" else HandButtons.LEFT
+		var slot := _main.world.item_slot(int(uids[k]))
+		if slot.is_empty():
+			break
+		await _face_point(slot[3])
+		(out["plans"] as Array).append(_main._hand_plan(button)[0])
+		var cam := _main.get_viewport().get_camera_3d()
+		var ray: Array = _main.grab.ray_from(cam, _main.get_viewport().get_visible_rect().size / 2.0)
+		var on := hands.find_on_ray(ray[0], ray[1], LookRay.MAX_M)
+		(out["rays"] as Array).append(int((on["item"] as ItemRef).uid) if on.get("item") is ItemRef else -1)
+		await _mouse(MOUSE_BUTTON_RIGHT if k == "rock" else MOUSE_BUTTON_LEFT, true)
+		var t: Dictionary = hands.holding(GrabController.hand_of(button))
+		(out["held"] as Array).append(int((t["item"] as ItemRef).uid) if t.get("item") is ItemRef else -1)
+	out["ok"] = out["plans"] == ["grab", "grab"] and out["held"] == [uids.get("rock"), uids.get("stick")] \
+			and _main.grab.carrying_hands().size() == 2
+	return out
+
+
+## 0 (mouse slice 2b): a door held in one hand while the other carries. Beside the hub's closed door (from whichever
+## straight side the crosshair meets its leaf): RMB held on the leaf grabs it; LMB held on a rock beside you carries
+## that while RMB still holds the leaf. Facing the door, the mouse pushes the leaf (then pulls, if it won't go that
+## way) until CDDA opens the door; the carried rock's hand counts none of that drag as a flick (it pushed the door:
+## letting go then must not throw the rock). Facing a free square, letting go of LMB puts the rock there; then RMB
+## let go leaves the leaf, nothing held. On a real screen the view is
+## saved as hand_door_carry.png. Then back where the player stood (the door stays open).
+func _hand_door_live() -> void:
+	var shut := _cp.tables.index_of("ter", "t_door_c")
+	var open := _cp.tables.index_of("ter", "t_door_o")
+	var rock := _cp.tables.index_of("itype", "rock")
+	var me0: Vector3i = _main.world.snapshot.player_pos
+	var back0 := _ahead(3, 0)
+	var door: Variant = _ter_near(shut, me0, 30) if shut >= 0 else null
+	if not door is Vector3i or open < 0 or rock < 0 or not _live.can_teleport():
+		_check(false, "hands 2b: a closed door near the hub (%s), a rock and the teleport cheat" % [door])
+		return
+	var hands: Hands = _main.grab.hands
+	var leaf_at := _main.world.coords.ms_center_to_world(door) + Vector3(0, 1.0, 0)
+	var found := false
+	var tried := []
+	for d: Vector3i in [Vector3i(-1, 0, 0), Vector3i(1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -1, 0)]:
+		if not _floor_free(door + d):
+			continue
+		var went: Array = await _walk_beside(door, door + d)
+		if not went[0]:
+			tried.append([door + d, "not beside", went[1]])
+			continue
+		await _eyes_there()
+		await _face_point(leaf_at)
+		var cam := _main.get_viewport().get_camera_3d()
+		var ray: Array = _main.grab.ray_from(cam, _main.get_viewport().get_visible_rect().size / 2.0)
+		var on := hands.find_on_ray(ray[0], ray[1], LookRay.MAX_M)
+		tried.append([_main.world.snapshot.player_pos, on.get("kind", "")])
+		if on.get("kind") == "door":
+			found = true
+			break
+	if not found:
+		_check(false, "hands 2b: the door's leaf under the crosshair from beside it (%s, %s)" % [door, tried])
+		await _back_to(me0, back0)
+		return
+	var here: Vector3i = _main.world.snapshot.player_pos
+	var spots: Array[Vector3i] = []   # free floor around you, not the door's: where the rock lies, where it goes
+	for d: Vector3i in [Vector3i(0, 1, 0), Vector3i(0, -1, 0), Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(1, 1, 0),
+			Vector3i(-1, 1, 0), Vector3i(1, -1, 0), Vector3i(-1, -1, 0)]:
+		var q: Vector3i = here + d
+		if q != door and maxi(absi(q.x - door.x), absi(q.y - door.y)) >= 1 and _floor_free(q) and _count_on(q, rock) == 0:
+			spots.append(q)
+	if spots.size() < 2:
+		_check(false, "hands 2b: two free squares beside you at the door (%s)" % [spots])
+		await _back_to(me0, back0)
+		return
+	_check(await _op_id(_live.range_spawn_item(rock, 1, spots[0]), "Spawn rock") == "", "a rock at %s" % spots[0])
+	var lies := func() -> bool: return _item_on(spots[0], rock) > 0 \
+			and not _main.world.item_slot(_item_on(spots[0], rock)).is_empty()
+	await _until(lies, OP_TIMEOUT_MS, true)
+	var uid := _item_on(spots[0], rock)
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	await _face_point(leaf_at)
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	var on_leaf: bool = hands.holding("mouse_r").get("kind") == "door" and _main.grab.grabbed != null
+	var slot := _main.world.item_slot(uid)
+	if not slot.is_empty():
+		await _face_point(slot[3])
+	await _mouse(MOUSE_BUTTON_LEFT, true)
+	var held: Dictionary = hands.holding("mouse")
+	var both: bool = on_leaf and held.get("item") is ItemRef and (held["item"] as ItemRef).uid == uid \
+			and hands.holding("mouse_r").get("kind") == "door"
+	_check(both, "hands 2b: RMB holds the door's leaf, LMB then carries a rock too (leaf %s, LMB %s)" % [on_leaf, held.keys()])
+	await _shot("hand_door_carry")
+	await _face_point(leaf_at)
+	var opened := false
+	var flick := 0.0   # the fastest the rock's hand saw the mouse go during the drag (a flick: >= FLICK_PX_S)
+	var carry: GrabController.Carry = _main.grab._carries["mouse"]
+	for way: float in [-40.0, 40.0]:   # push (the mouse forward), else pull
+		for i in 12:
+			await _motion(Vector2(0, way))
+			flick = maxf(flick, _main.grab.flick_speed(Time.get_ticks_msec(), carry))
+			if _ter_at(door) == open or _main.grab.hands.holding("mouse_r").is_empty():
+				break
+		if await _until(func() -> bool: return _ter_at(door) == open, 3000, false):
+			opened = true
+			break
+	var spot: Vector3i = spots[1]
+	await _face_point(_main.world.coords.ms_center_to_world(spot))
+	await _mouse(MOUSE_BUTTON_LEFT, false)   # right after the drag: put down, not thrown
+	var put := await _until(func() -> bool: return _item_on(spot, rock) > 0 and _in_loop(), OP_TIMEOUT_MS, false)
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	var free := not _main.grab.holds(HandButtons.LEFT) and not _main.grab.holds(HandButtons.RIGHT) \
+			and _main.grab.grabbed == null and not _main.grab.carrying()
+	_check(both and opened and flick == 0.0 and put and free and _count_on(spots[0], rock) == 0,
+			("hands 2b: dragging the leaf with the rock in the other hand opens the door (%s) and is no flick for the rock "
+			+ "(%.0f px/s); letting go of LMB puts the rock at %s (%s); RMB let go: nothing held (%s)") % [opened, flick,
+			spot, put, free])
+	await _back_to(me0, back0)
+
+
+## Floor without furniture or a creature on it.
+func _floor_free(q: Vector3i) -> bool:
+	return _main.world.catalog.style_for(_ter_at(q)).kind == TerrainCatalog.Kind.FLOOR and _ter_at(q, true) <= 0 \
+			and _main.world.snapshot.creature_at(q) == null
+
+
+## Teleports to `stand` (the range's cheat sets you down a few steps off near some things), then walks up to beside
+## `place`: [beside (one step from it, same level), the squares stood on].
+func _walk_beside(place: Vector3i, stand: Vector3i) -> Array:
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var from: Vector3i = _main.world.snapshot.player_pos
+	if from != stand:
+		await _op_id(_live.cheat_teleport(stand), "Teleport to %s" % stand)
+		await _until(func() -> bool: return _main.world.snapshot.player_pos != from and _in_loop(), ASK_TIMEOUT_MS, true)
+	var path: Array[Vector3i] = [_main.world.snapshot.player_pos]
+	var gap := func() -> Vector3i: return place - _main.world.snapshot.player_pos
+	for i in 8:
+		var g: Vector3i = gap.call()
+		if g.z != 0 or maxi(absi(g.x), absi(g.y)) <= 1:
+			break
+		var at: Vector3i = _main.world.snapshot.player_pos
+		_live.queue_action(Main.OCT_ACTIONS[Main.OCT_STEPS.find(Vector2i(signi(g.x), signi(g.y)))])
+		await _until(func() -> bool: return _main.world.snapshot.player_pos != at and _in_loop(), ASK_TIMEOUT_MS, true)
+		path.append(_main.world.snapshot.player_pos)
+	var off: Vector3i = gap.call()
+	return [off.z == 0 and maxi(absi(off.x), absi(off.y)) == 1, path]
+
+
+## Back to `me0` (teleported unless there), the eyes there, facing `back0` at chest height.
+func _back_to(me0: Vector3i, back0: Vector3i) -> void:
 	if _main.world.snapshot.player_pos == me0 or await _teleport(me0):
+		await _eyes_there()
 		await _face(back0, CHEST_M)
+
+
+## How many items of `itype` lie on square `sq` (the snapshot's handles).
+func _count_on(sq: Vector3i, itype: int) -> int:
+	var sm: Snapshot.Submap = _main.world.snapshot.submaps.get(CddaCoords.ms_to_sm(sq))
+	if sm == null:
+		return 0
+	var n := 0
+	var h := sm.handles
+	for i in range(0, h.size() - Snapshot.HANDLE_STRIDE + 1, Snapshot.HANDLE_STRIDE):
+		if h[i] == ItemActions.tile_of(sq) and h[i + 2] == itype:
+			n += 1
+	return n
+
+
+## The player carries item `uid` (the snapshot's carried list).
+func _carried(uid: int) -> bool:
+	var c := _main.world.snapshot.carried
+	for k in range(0, c.size() - Snapshot.CARRIED_STRIDE + 1, Snapshot.CARRIED_STRIDE):
+		if int(c[k]) == uid:
+			return true
+	return false
+
+
+## Mouse motion `rel` the way a real mouse's goes (as _mouse: through Input, else pushed to the window). Two frames.
+func _motion(rel: Vector2) -> void:
+	var mm := InputEventMouseMotion.new()
+	mm.relative = rel
+	mm.position = _main.get_viewport().get_visible_rect().size / 2.0
+	mm.global_position = mm.position
+	var got := [false]
+	var seen := func(e: InputEvent) -> void:
+		if e is InputEventMouseMotion and (e as InputEventMouseMotion).relative == rel:
+			got[0] = true
+	root.window_input.connect(seen)
+	Input.parse_input_event(mm)
+	await process_frame
+	await process_frame
+	root.window_input.disconnect(seen)
+	if not got[0]:
+		root.push_input(mm)
+		await process_frame
+		await process_frame
 
 
 ## The uid of an item of `itype` lying on square `sq` (the snapshot's handles), -1 if none.
@@ -420,23 +621,9 @@ func _hand_tool_live() -> void:
 	if not await _wield("lighter", "lighter"):
 		return
 	# the range's teleport sets you down a few steps off a square beside a fire: then walk up to it
-	await _until(_in_loop, ASK_TIMEOUT_MS, false)
-	var from: Vector3i = _main.world.snapshot.player_pos
-	await _op_id(_live.cheat_teleport(stands[0]), "Teleport to %s" % stands[0])
-	await _until(func() -> bool: return _main.world.snapshot.player_pos != from and _in_loop(), ASK_TIMEOUT_MS, true)
-	var path: Array[Vector3i] = [_main.world.snapshot.player_pos]
-	var gap := func() -> Vector3i: return (place as Vector3i) - _main.world.snapshot.player_pos
-	for i in 8:
-		var g: Vector3i = gap.call()
-		if g.z != 0 or maxi(absi(g.x), absi(g.y)) <= 1:
-			break
-		var at: Vector3i = _main.world.snapshot.player_pos
-		_live.queue_action(Main.OCT_ACTIONS[Main.OCT_STEPS.find(Vector2i(signi(g.x), signi(g.y)))])
-		await _until(func() -> bool: return _main.world.snapshot.player_pos != at and _in_loop(), ASK_TIMEOUT_MS, true)
-		path.append(_main.world.snapshot.player_pos)
-	var off: Vector3i = gap.call()
-	var beside := off.z == 0 and maxi(absi(off.x), absi(off.y)) == 1
-	_check(beside, "beside the fireplace at %s (teleported, then walked %s)" % [place, path])
+	var went: Array = await _walk_beside(place, stands[0])
+	var beside: bool = went[0]
+	_check(beside, "beside the fireplace at %s (teleported, then walked %s)" % [place, went[1]])
 	if not beside:
 		await _teleport(me0)
 		return
