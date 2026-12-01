@@ -220,10 +220,20 @@ func shift(d: Vector3) -> void:
 	target += d
 
 
+## While it returns true, mouse motion doesn't turn the look (main.gd: a door, drawer or lid dragged in first person
+## with F1's "Dragging a door turns the view" off). Unset: the look always turns.
+var hold_look := Callable()
+
+
 ## The mouse looks while it is captured; main.gd picks the mode each frame (CursorMode).
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if turns_look(event, Input.mouse_mode == Input.MOUSE_MODE_CAPTURED):
 		look((event as InputEventMouseMotion).relative)
+
+
+## Mouse motion `event` turns the look: the mouse captured (`captured`) and hold_look not holding it.
+func turns_look(event: InputEvent, captured: bool) -> bool:
+	return event is InputEventMouseMotion and captured and not (hold_look.is_valid() and hold_look.call())
 
 
 func _process(delta: float) -> void:
