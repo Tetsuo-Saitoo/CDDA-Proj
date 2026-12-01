@@ -102,6 +102,11 @@ var context_menu := MENU_HOLD
 ## (CursorMode); true: a press shows it and the next hides it. Off unless turned on; saved as [controls]
 ## cursor_toggle, anything but a real bool leaves it off.
 var cursor_toggle := false
+## In first person, dragging a door, drawer or lid (GrabController.grabbed) turns the view with the mouse as always;
+## off, the view holds still while one is dragged and turns again once it is let go (main.gd hands the camera its
+## hold_look). Carried items turn the view either way; VR doesn't use it. On unless turned off (user via the
+## coordinator, 2026-11-30: to try both); saved as [controls] drag_turns_view, anything but a real bool leaves it on.
+var drag_turns_view := true
 ## G7: the game's loudness, 0 (silent) .. 1 (as made), on the Master bus where every sound plays. Saved as [sound]
 ## volume, clamped like the other numbers.
 const VOLUMES := Vector2(0.0, 1.0)
@@ -267,6 +272,8 @@ func load_file(path := FILE) -> String:
 	context_menu = clampi(cm, MENU_HOLD, MENU_LIST) if cm is int else MENU_HOLD
 	var ct: Variant = cfg.get_value("controls", "cursor_toggle", false)
 	cursor_toggle = ct if ct is bool else false
+	var dt: Variant = cfg.get_value("controls", "drag_turns_view", true)
+	drag_turns_view = dt if dt is bool else true
 	volume = clamp_to(cfg.get_value("sound", "volume", 1.0), VOLUMES, 1.0)
 	ambience_volume = clamp_to(cfg.get_value("sound", "ambience", 1.0), VOLUMES, 1.0)
 	eyes.clear()
@@ -313,6 +320,7 @@ func save_file(path := FILE) -> Error:
 	cfg.set_value("weather", "quality", clampi(weather_quality, WeatherView.MINIMAL, WeatherView.HIGH))
 	cfg.set_value("controls", "context_menu", clampi(context_menu, MENU_HOLD, MENU_LIST))
 	cfg.set_value("controls", "cursor_toggle", cursor_toggle == true)
+	cfg.set_value("controls", "drag_turns_view", drag_turns_view != false)
 	cfg.set_value("sound", "volume", snappedf(clamp_to(volume, VOLUMES, 1.0), 0.01))
 	cfg.set_value("sound", "ambience", snappedf(clamp_to(ambience_volume, VOLUMES, 1.0), 0.01))
 	for id: String in EYE_FEATURES:

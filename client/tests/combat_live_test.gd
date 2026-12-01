@@ -400,9 +400,12 @@ func _grab_pair(uids: Dictionary) -> Dictionary:
 ## straight side the crosshair meets its leaf): RMB held on the leaf grabs it; LMB held on a rock beside you carries
 ## that while RMB still holds the leaf. Facing the door, the mouse pushes the leaf (then pulls, if it won't go that
 ## way) until CDDA opens the door; the carried rock's hand counts none of that drag as a flick (it pushed the door:
-## letting go then must not throw the rock). Facing a free square, letting go of LMB puts the rock there; then RMB
-## let go leaves the leaf, nothing held. On a real screen the view is
-## saved as hand_door_carry.png. Then back where the player stood (the door stays open).
+## letting go then must not throw the rock). F1's "Dragging a door turns the view": on (the default), the first push
+## turns the view too; then off, the rest of the drag holds it still; RMB let go (the leaf), the mouse turns it again
+## while LMB still carries the rock; then back on. (Headless never captures the mouse, so the view never turns there:
+## the camera's hold_look is checked instead.) Facing a free square, letting go of LMB puts the rock there, nothing
+## held. On a real screen the view is saved as hand_door_carry.png. Then back where the player stood (the door stays
+## open).
 func _hand_door_live() -> void:
 	var shut := _cp.tables.index_of("ter", "t_door_c")
 	var open := _cp.tables.index_of("ter", "t_door_o")
@@ -470,6 +473,17 @@ func _hand_door_live() -> void:
 	var opened := false
 	var flick := 0.0   # the fastest the rock's hand saw the mouse go during the drag (a flick: >= FLICK_PX_S)
 	var carry: GrabController.Carry = _main.grab._carries["mouse"]
+	var fp: FirstPersonCamera = _main.fp
+	var real := DisplayServer.get_name() != "headless"
+	var view := func() -> Vector2: return Vector2(fp.yaw, fp.pitch)
+	var hold_on: bool = fp.hold_look.is_valid() and fp.hold_look.call()
+	var v0: Vector2 = view.call()
+	await _motion(Vector2(0, -40.0))   # F1's drag view on (the default): the first push turns the view too
+	flick = maxf(flick, _main.grab.flick_speed(Time.get_ticks_msec(), carry))
+	var turned_on: bool = view.call() != v0
+	_main.key_menu.set_option(&"drag_turns_view", false)   # off: the rest of the drag holds the view still
+	var hold_off: bool = fp.hold_look.is_valid() and fp.hold_look.call()
+	var v1: Vector2 = view.call()
 	for way: float in [-40.0, 40.0]:   # push (the mouse forward), else pull
 		for i in 12:
 			await _motion(Vector2(0, way))
@@ -479,17 +493,29 @@ func _hand_door_live() -> void:
 		if await _until(func() -> bool: return _ter_at(door) == open, 3000, false):
 			opened = true
 			break
+	var still: bool = view.call() == v1
+	await _mouse(MOUSE_BUTTON_RIGHT, false)   # the leaf let go: the view turns again, the rock still carried
+	var hold_after: bool = fp.hold_look.is_valid() and fp.hold_look.call()
+	var v2: Vector2 = view.call()
+	await _motion(Vector2(12, 0))
+	var turned_after: bool = view.call() != v2 and _main.grab.holds(HandButtons.LEFT)
+	_main.key_menu.set_option(&"drag_turns_view", true)
+	_check(not hold_on and (turned_on or not real) and hold_off and (still or not real) and not hold_after
+			and (turned_after or not real) and _main.hud_settings.drag_turns_view,
+			("hands 2b: F1's \"Dragging a door turns the view\": on, a push turns the view (%s, hold %s); off, the view holds "
+			+ "still while the door opens (%s, hold %s); RMB let go, the mouse turns it again with the rock carried (%s, "
+			+ "hold %s); back on%s") % [turned_on, hold_on, still, hold_off, turned_after, hold_after,
+			"" if real else " (headless: no captured mouse, so the turns aren't seen; the holds are)"])
 	var spot: Vector3i = spots[1]
 	await _face_point(_main.world.coords.ms_center_to_world(spot))
-	await _mouse(MOUSE_BUTTON_LEFT, false)   # right after the drag: put down, not thrown
+	await _mouse(MOUSE_BUTTON_LEFT, false)   # put down, not thrown: the drag was no flick
 	var put := await _until(func() -> bool: return _item_on(spot, rock) > 0 and _in_loop(), OP_TIMEOUT_MS, false)
-	await _mouse(MOUSE_BUTTON_RIGHT, false)
 	var free := not _main.grab.holds(HandButtons.LEFT) and not _main.grab.holds(HandButtons.RIGHT) \
 			and _main.grab.grabbed == null and not _main.grab.carrying()
 	_check(both and opened and flick == 0.0 and put and free and _count_on(spots[0], rock) == 0,
 			("hands 2b: dragging the leaf with the rock in the other hand opens the door (%s) and is no flick for the rock "
-			+ "(%.0f px/s); letting go of LMB puts the rock at %s (%s); RMB let go: nothing held (%s)") % [opened, flick,
-			spot, put, free])
+			+ "(%.0f px/s); RMB let go, then LMB puts the rock at %s (%s); nothing held (%s)") % [opened, flick, spot, put,
+			free])
 	await _back_to(me0, back0)
 
 

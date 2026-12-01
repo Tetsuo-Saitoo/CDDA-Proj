@@ -18,6 +18,7 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	_test_args()
 	_test_actions()
 	_test_look(world)
+	_test_hold_look(world)
 	_test_walk(world)
 	_test_invert_y(world)
 	_test_follow(world)
@@ -66,6 +67,37 @@ func _test_actions() -> void:
 	_check.call(ev.size() == 1 and ev[0].physical_keycode == KEY_U, "fp: a binding already there is kept")
 	InputMap.erase_action(&"view_toggle")
 	InputActions.ensure(false)
+
+
+## F1's "Dragging a door turns the view" off: main's hold_look holds the look while it returns true; unset, false or
+## bound to a freed object, mouse motion turns it as always. Only captured motion turns it (headless never captures:
+## turns_look takes the capture as an argument).
+func _test_hold_look(world: WorldView) -> void:
+	var fp := FirstPersonCamera.new(world)
+	var mm := InputEventMouseMotion.new()
+	mm.relative = Vector2(40, -20)
+	var turned := func() -> bool:   # what _unhandled_input does with captured motion, then: did the look move
+		fp.set_look(0.0, 0.0)
+		if fp.turns_look(mm, true):
+			fp.look(mm.relative)
+		return fp.yaw != 0.0 or fp.pitch != 0.0
+	var unset: bool = turned.call()
+	fp.hold_look = func() -> bool: return false
+	var let: bool = turned.call()
+	fp.hold_look = func() -> bool: return true
+	var held: bool = turned.call()
+	var gone := Node.new()
+	fp.hold_look = gone.is_inside_tree   # bound to an object freed below: is_valid() false, so never called
+	gone.free()
+	var freed: bool = turned.call()
+	fp.hold_look = Callable()
+	var free_cursor := fp.turns_look(mm, false)
+	var key := InputEventKey.new()
+	var not_motion := fp.turns_look(key, true)
+	fp.free()
+	_check.call(unset and let and not held and freed and not free_cursor and not not_motion,
+			"fp: hold_look true holds the look against captured mouse motion; unset, false or freed it turns as always; "
+			+ "a free cursor or a key never turns it (unset %s, false %s, true %s, freed %s)" % [unset, let, held, freed])
 
 
 func _test_look(world: WorldView) -> void:

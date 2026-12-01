@@ -311,6 +311,12 @@ func _set_hover(h: Grabbable) -> void:
 ## Press on a leaf or an item grabs it, motion drags a leaf, release lets go; true when the event was used. `press`:
 ## the action that grabs (click; in first person a hand button, HandButtons), with that button's hand (hand_of);
 ## its release lets go. A hand that holds something already takes no more (the other button's hand still can).
+## A door, drawer or lid dragged right now: held (its node not freed) and the action that grabbed it still down (a
+## release that never reached handle_event, under the F1 menu or as the window lost focus, ends the drag here too).
+func dragging() -> bool:
+	return is_instance_valid(grabbed) and Input.is_action_pressed(_door_button)
+
+
 func handle_event(event: InputEvent, cam: Camera3D, pt: Vector2, press := &"click") -> bool:
 	_forget_freed_leaf()
 	if carrying() and _carry_event(event, cam, pt):

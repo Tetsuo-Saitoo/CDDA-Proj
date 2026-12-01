@@ -415,6 +415,13 @@ func _test_two_hands(root: Node) -> void:
 	_check.call(held2 and carried2 and _uid(_hands.holding("mouse")) == bag and pushed
 			and ctl.flick_speed(ms[0], ctl._carries["mouse"]) == 0.0,
 			"hands 2b: RMB holds a leaf, LMB carries the bag: a drag moves the leaf and is no flick")
+	var up := ctl.dragging()   # (its press came straight to handle_event: Input never saw RMB down)
+	Input.action_press(HandButtons.RIGHT)
+	var down := ctl.dragging()
+	Input.action_release(HandButtons.RIGHT)
+	_check.call(not up and down and not ctl.dragging() and ctl.grabbed == g2,
+			"hands 2b: dragging() only while the leaf's button is down: a release missed (F1 open) holds nothing (%s %s)"
+			% [up, down])
 	_seen.clear()
 	var let_go := ctl.handle_event(press.call(MOUSE_BUTTON_LEFT, false), cam, mid)   # at once: neither a throw nor a click
 	ctl.release()

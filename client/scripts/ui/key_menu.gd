@@ -61,6 +61,7 @@ var top_pick: OptionButton    # HudSettings.top_up, in TOP_UPS' order
 const TOP_NAMES := ["Top-down: turns with you", "Top-down: north up"]   # TOP_UPS' order
 var recentre_check: CheckBox  # HudSettings.recentre
 var cursor_check: CheckBox    # HudSettings.cursor_toggle
+var drag_view_check: CheckBox # HudSettings.drag_turns_view
 const DRIVE_NAMES := ["Driving: first person", "Driving: chase", "Driving: top-down"]   # DRIVE_VIEWS' order
 var volume_slider: HSlider
 var ambience_slider: HSlider
@@ -340,6 +341,10 @@ func add_hud_settings(settings: HudSettings, path := HudSettings.FILE) -> void:
 	cursor_check = _option_check(opt_row, "Cursor key toggles",
 			"In first person the mouse looks around; the cursor key (Keys: View) shows the mouse cursor while you hold "
 			+ "it. On: a press shows it, the next press hides it.", &"cursor_toggle", settings.cursor_toggle)
+	drag_view_check = _option_check(opt_row, "Dragging a door turns the view",
+			"In first person, the mouse turns the view while it drags a door, drawer or lid. Off: the view holds "
+			+ "still while you drag one and turns again once you let go. Carried items turn the view either way.",
+			&"drag_turns_view", settings.drag_turns_view)
 	var vl := Label.new()
 	vl.text = "Field of view"
 	opt_row.add_child(vl)
@@ -499,11 +504,11 @@ func _option_check(row: Container, text: String, tip: String, key: StringName, o
 func set_option(key: StringName, v: Variant) -> void:
 	if not key in [&"look_speed", &"invert_y", &"fov", &"render_scale", &"ui_scale", &"fullscreen", &"vsync",
 			&"weather_quality", &"volume", &"ambience_volume", &"main_hand", &"context_menu", &"drive", &"top_up",
-			&"recentre", &"cursor_toggle"]:
+			&"recentre", &"cursor_toggle", &"drag_turns_view"]:
 		return
 	if key == &"top_up" and not (v is String and v in HudSettings.TOP_UPS):
 		return
-	if key in [&"recentre", &"cursor_toggle"] and not v is bool:
+	if key in [&"recentre", &"cursor_toggle", &"drag_turns_view"] and not v is bool:
 		return
 	if key == &"main_hand" and not (v is String and v in HudSettings.MAIN_HANDS):
 		return
@@ -735,6 +740,7 @@ func open() -> void:
 		top_pick.select(maxi(HudSettings.TOP_UPS.find(hud.top_up), 0))
 		recentre_check.set_pressed_no_signal(hud.recentre)
 		cursor_check.set_pressed_no_signal(hud.cursor_toggle)
+		drag_view_check.set_pressed_no_signal(hud.drag_turns_view)
 		menu_pick.select(clampi(hud.context_menu, 0, HudSettings.MENU_NAMES.size() - 1))
 		fov_slider.set_value_no_signal(hud.fov)
 		scale_slider.set_value_no_signal(hud.render_scale)

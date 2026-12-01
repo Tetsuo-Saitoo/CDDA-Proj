@@ -213,6 +213,9 @@ func _ready() -> void:
 	add_child(camera)
 	fp = FirstPersonCamera.new(world)
 	add_child(fp)
+	fp.hold_look = func() -> bool:   # F1's "Dragging a door turns the view" off: a dragged door, drawer or lid holds it
+		return vr == null and view_mode == "first" and not hud_settings.drag_turns_view and grab != null \
+				and grab.dragging()
 	view_cam = ViewCamera.new(fp)
 	add_child(view_cam)
 	view_cam.blocked = func(from: Vector3, to: Vector3) -> float:   # the shoulder boom stops at walls
