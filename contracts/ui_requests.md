@@ -51,7 +51,23 @@ line of fire.
 Client-flown shots (`cdda/src/fp3d/shot.h`). Fire-mode target requests with a gun also carry `dispersion`
 (arcmin: the max error after aiming in the current aim mode, as CDDA's aim panel predicts it),
 `dispersion_typical` (arcmin, the average; both only when > 0) and `weapon_wielded` (the gun is the avatar's
-wielded item and its current mode fires the gun itself, not a gunmod; the client flies shots only then). A FIRE (or aim-and-shoot) answer may carry `shot` = {end:
+wielded item and its current mode fires the gun itself, not a gunmod; the client flies shots only then).
+Off-hand guns and fire modes (2026-12-01, `cdda/src/fp3d/held.h`): `hand` is "main" or "off", which held gun
+aims ("" for anything else: a turret, a bionic's gun), and `gun_mode` its current mode id (snapshot.md
+`gun_mode_view`); `weapon_offhand` is `weapon_wielded` for the off-hand gun. `SET_MODE` with the mode id in the
+answer's `text` switches the aimed gun's mode without CDDA's menu (CDDA's switch: no time; range and ammo follow;
+a reach mode leaves aiming, as in CDDA); an id the gun has no mode for changes nothing (a message says so). The
+next target request shows the result. CDDA keeps one aim per character, so one target request aims one gun.
+When the other hand holds a gun too, the request has `other` = {hand ("main" or "off"), gun_mode, and while it
+can fire: dispersion, dispersion_typical (arcmin, that gun fired now from the aim reached so far, as fire_gun
+rolls it; each only when > 0)}, and the actions hold `SET_MODE_OTHER` (its mode, as SET_MODE) and, while it can
+fire, `FIRE_OTHER`: it fires from that same aim. FIRE_OTHER is offered only when CDDA would let that gun fire now in its current mode (its fire checks,
+one hand for an off-hand gun, a RELOAD_AND_SHOOT gun already loaded, not ruined or overheated) and it reaches
+the cursor; the answer is checked again at the square it moves the cursor to (else nothing happens). It fires at
+once, never aim-and-shoot, with CDDA's costs for that gun (moves, recoil, ammo, skill), then the same gun aims
+on (CDDA's AIM_AFTER_FIRING) with the aim the shot's recoil left. CDDA's checks as it fires (a jam, a quick fix
+of a simple fault) still apply, with their messages. Holding both triggers: answer FIRE for the aimed gun and
+FIRE_OTHER for the other, one per request; each shot spoils the shared aim. A FIRE (or aim-and-shoot) answer may carry `shot` = {end:
 Vector3i (absolute square where the bullet stopped), hit_uid (creature hit, 0 = miss), part (character body
 part id like head / arm_l, or monster weak point id like head / eye / leg; "" = CDDA picks), quality (float 0
 dead centre .. 0.99), fly (bool, anything else = false)}. CDDA's dispersion roll decides every projectile:

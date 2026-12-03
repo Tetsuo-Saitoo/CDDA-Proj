@@ -111,6 +111,12 @@ func _run() -> void:
 			take.merged({"container": 7}, true), take.merged({"container_type": 3}, true),
 			take.merged({"container": 7, "container_type": 0}, true),
 			take.merged({"container": 0, "container_type": 3}, true)])
+	# gun_mode (fire modes): a mode id String, 1..64 bytes of printable ASCII, only on gun_mode.
+	var gun_mode := {"op": "gun_mode", "item": 5, "type": 3, "mode": "AUTO"}
+	bad_items.append_array([{"op": "gun_mode", "item": 5, "type": 3}, gun_mode.merged({"mode": 2}, true),
+			gun_mode.merged({"mode": ""}, true), gun_mode.merged({"mode": "A".repeat(65)}, true),
+			gun_mode.merged({"mode": "AU" + char(1)}, true), gun_mode.merged({"item": 0}, true),
+			take.merged({"mode": "AUTO"}, true)])
 	_check(bad_items.all(func(d: Dictionary) -> bool: return not _sim.queue_item_action(d)),
 			"rejects malformed item actions")
 	_check(_sim.query_character() == 0, "query_character: nothing while no game runs")
