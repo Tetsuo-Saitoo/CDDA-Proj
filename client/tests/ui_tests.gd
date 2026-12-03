@@ -605,6 +605,23 @@ func _test_target() -> void:
 	_show(_req("target", {"mode": "look", "origin": o, "cursor": o}))
 	_key(KEY_ENTER)
 	_expect({"id": 7, "pos": o}, "no actions: Enter checks the square")
+	var quiet := [true]
+	ui.quiet_target = func() -> bool: return quiet[0]
+	_show(req)
+	var hidden := not ui.panel_drawn() and ui.visible
+	quiet[0] = false
+	ui._process(0.0)
+	var drawn := ui.panel_drawn()
+	quiet[0] = true
+	ui._process(0.0)
+	_key(KEY_ESCAPE)
+	_expect({"id": 7, "cancel": true}, "a gun's button aims (quiet_target): the target panel isn't drawn (%s), shows "
+			% [hidden] + "again once it isn't the hands' (%s), and Esc still cancels it" % [drawn])
+	_check.call(hidden and drawn, "quiet target: hidden, then drawn (%s %s)" % [hidden, drawn])
+	_show(_req("menu", {"entries": _entries(["a", "b"], 100)}))
+	_check.call(ui.panel_drawn(), "quiet_target only hides a target request: a menu is drawn")
+	ui.clear()
+	ui.quiet_target = Callable()
 	_check.call(not ui.set_target_cursor(o), "set_target_cursor needs a target request")
 	_test_target_names(o)
 
@@ -1582,6 +1599,11 @@ func _test_hand_buttons() -> void:
 	_check.call(plans == ["aim", "grab", "strike", "use", "strike", "strike", "stairs", "stairs"],
 			"hands: a gun wielded, the right button aims (the left grabs); a creature in reach is struck with "
 			+ "anything (a tool too) or punched; else a tool is used; with none, a weapon only takes stairs (%s)" % [plans])
+	var lefty := [HandButtons.gun_button(true), HandButtons.gun_button(false),
+			HandButtons.plan(L, "empty", true, false, HandButtons.gun_button(true)),
+			HandButtons.plan(R, "empty", true, false, HandButtons.gun_button(true))]
+	_check.call(lefty == [L, R, "aim", "grab"],
+			"hands: the gun's button is the main hand's: left-handed, LMB aims and RMB grabs (%s)" % [lefty])
 	var text := func(a: StringName) -> String:
 		var d := InputActions.defaults(a)
 		return InputActions.event_text(d[0]) if d.size() == 1 else "%d keys" % d.size()

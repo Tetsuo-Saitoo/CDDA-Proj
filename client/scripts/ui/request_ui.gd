@@ -38,6 +38,10 @@ var world_state := Callable()
 var held := Callable()
 ## Text prompts open with the on-screen keyboard showing (TextKeys): set while hosted on the VR panel (main.gd).
 var keyboard := false
+## () -> bool: a target request now is the hands' to answer (main: a gun's button aims), so its panel isn't drawn,
+## only the crosshair (the user, 2026-12-01: no menu while aiming). Its keys still reach it (Esc cancels). Checked
+## as it shows and every frame: once false, the panel shows (nothing left open unseen).
+var quiet_target := Callable()
 ## How much larger everything is drawn (set_ui_scale); 1 = as on the screen.
 var ui_scale := 1.0
 var widget: RequestWidget
@@ -155,6 +159,7 @@ func show_request(req: Dictionary) -> bool:
 	_bottom.custom_minimum_size.y = 40.0 if low else 0.0
 	_fit_panel()
 	visible = true
+	_sync_quiet()
 	var rw := widget as RadialRequestWidget
 	if rw != null and not rw.hold and Time.get_ticks_msec() <= rw.tap_until:
 		rw.pick(rw.default_slot)   # E tapped and let go before the menu came: CDDA's default, no wheel to see
@@ -231,6 +236,24 @@ func note_input(event: InputEvent) -> void:
 func cancel_wheel() -> void:
 	wheel_until = -1
 	wheel_down = Callable()
+
+
+func _process(_delta: float) -> void:
+	if visible:
+		_sync_quiet()
+
+
+## The panel hidden while quiet_target says the showing target request is the hands' (else drawn).
+func _sync_quiet() -> void:
+	var quiet: bool = widget is TargetRequestWidget and is_showing() and quiet_target.is_valid() \
+			and quiet_target.call() == true
+	if _panel.visible == quiet:
+		_panel.visible = not quiet
+
+
+## Whether the request's panel is drawn (quiet_target hides a target request's).
+func panel_drawn() -> bool:
+	return visible and _panel.visible
 
 
 ## Hides the request; its widget answers nothing more.

@@ -9,7 +9,8 @@ extends SceneTree
 ##     player, the gun has a round less.
 ##  2. R reloads it (CDDA's magazine list answered with its first entry when asked): another magazine goes in
 ##     (the kit's spares hold 10, so the count changes rather than rises).
-##  2a. The mouse buttons as hands (HandButtons): RMB held aims, LMB fires one round, letting go cancels; then a
+##  2a. The mouse buttons as hands (HandButtons): the gun's button (RMB) clicked fires, held aims, let go fires,
+##     Esc cancels; quick clicks leave nothing open; then a
 ##     lighter wielded: an RMB click asks CDDA's examine of the square ahead (its own prompt). `--hands-only` stops
 ##     after these (a real-screen run: no --headless, `--shots=<folder>` saves the viewport at each step).
 ##  3. A wooden spear at the feet is wielded and the main hand strikes a zombie a knight's move off, aimed at its
@@ -190,82 +191,136 @@ func _gun_live() -> void:
 			% ["CDDA asked which magazine" if listed else "no list", rounds1, gun.call().get("rounds", -1)])
 
 
-## 2a: the mouse buttons as hands in first person with the Glock wielded (HandButtons). With the zombie ahead in
-## sight: RMB held asks CDDA for a target, an LMB click fires one round, still held CDDA aims again by itself, and
-## letting go cancels back to the main loop; then RMB let go right after the click: CDDA's aiming again is cancelled
-## when it shows. In the basement under the hub's stairs (nothing in sight, so CDDA doesn't aim again): still held,
-## the button fires again itself. Each time nothing opens after the release. The clicks go in through Input as a
-## real mouse's do (_mouse). On a real screen the mouse stays captured and the viewport is saved (--shots=).
+## 2a, simpler aiming (user, 2026-12-01): the Glock wielded, its hand's button (RMB: the main hand, the right). With
+## the zombie ahead in sight: a click fires one round at once; held, it aims (CDDA's AIM answered, steadying) and an
+## LMB click meanwhile fires nothing (the other hand's); let go, it fires one round; held, Esc cancels it: no round;
+## RAPID_CLICKS quick clicks fire with nothing left open after (the aiming prompt once stayed open). In the basement
+## under the hub's stairs (nothing in sight: CDDA doesn't aim again) quick clicks fire too. Each time back in the
+## main loop, the rounds gone matching the shots, nothing open after. The clicks go in through Input as a real
+## mouse's do (_mouse). On a real screen the mouse stays captured and the viewport is saved (--shots=).
 func _hand_gun_live() -> void:
 	await _face(_ahead(3, 0), CHEST_M)
 	var plan: Array = _main._hand_plan(HandButtons.AIM_BUTTON)
-	var held := await _rmb_fire(true, "hand_aim")
-	_check(plan[0] == "aim" and held["ok"],
-			("hands: RMB held aims, an LMB click fires one round, still held it aims again (%s), letting go cancels; "
-			+ "nothing opens after (%s, plan %s)") % ["CDDA's own" if held["refired"] == 0
-			else "the button's fire: the zombie is gone", held, plan])
-	var quick := await _rmb_fire(false, "")
-	_check(quick["ok"], "hands: RMB let go right after the shot: CDDA's aiming again is cancelled, nothing open (%s)"
-			% [quick])
+	var click := await _gun_button("click", "")
+	_check(plan[0] == "aim" and click["ok"] and click["kicks"] == 1,
+			"hands: a click of the gun's button (RMB) fires one round at once, nothing open after (%s, plan %s)"
+			% [click, plan])
+	var held := await _gun_button("hold", "hand_aim")
+	_check(held["ok"] and held["kicks"] == 1 and held["steadied"] > 0 and held["lmb"] == 0,
+			("hands: RMB held aims (CDDA's AIM %d time(s)), an LMB click meanwhile fires nothing, letting go fires one "
+			+ "round, nothing open after (%s)") % [held["steadied"], held])
+	var enter := await _gun_button("enter", "")
+	var spent: int = int(enter["rounds"][0]) - int(enter["rounds"][1])   # (Enter's FIRE is CDDA's own: no kick)
+	_check(enter["back"] and enter["after"] == "none" and spent == 1 and enter["kicks"] == 0,
+			"hands: RMB held, Enter fires the hidden aiming: one round, letting go after fires no second (%s)" % [enter])
+	for k: String in ["menu", "focus"]:
+		var cut := await _gun_button(k, "")
+		_check(cut["ok"] and cut["kicks"] == 0,
+				"hands: RMB held, %s, then let go: no round, the aiming over, nothing open after (%s)"
+				% ["F1 opened" if k == "menu" else "the window lost focus", cut])
+	var esc := await _gun_button("esc", "")
+	_check(esc["ok"] and esc["kicks"] == 0, "hands: RMB held, Esc cancels the aiming: no round, nothing open after (%s)"
+			% [esc])
+	var rapid := await _gun_button("rapid", "")
+	_check(rapid["ok"] and rapid["kicks"] >= 1 and rapid["kicks"] <= RAPID_CLICKS,
+			"hands: %d quick clicks fire %d round(s), the aiming never stays open (%s)" % [RAPID_CLICKS, rapid["kicks"],
+			rapid])
 	var me0: Vector3i = _main.world.snapshot.player_pos
 	var back0 := _ahead(3, 0)
 	if await _to_basement(me0):
 		await _face(_ahead(4, 0), 1.0)
-		var alone := await _rmb_fire(true, "hand_aim_basement")
-		_check(alone["ok"] and alone["refired"] == 1,
-				"hands: nothing in sight, still held after the shot: the button fires again itself, once (%s)" % [alone])
+		var alone := await _gun_button("rapid", "hand_aim_basement")
+		_check(alone["ok"] and alone["kicks"] >= 1 and alone["kicks"] <= RAPID_CLICKS,
+				"hands: nothing in sight (CDDA doesn't aim again), quick clicks fire %d round(s), nothing open after (%s)"
+				% [alone["kicks"], alone])
 	if _main.world.snapshot.player_pos == me0 or await _teleport(me0):
 		await _eyes_there()
 		await _face(back0, CHEST_M)
 
 
-## RMB held, then an LMB click (a second one if the first only put the cursor on the crosshair's square, headless).
-## `hold_on`: still held, a target prompt again (`refired`: how many times the button fired again itself, main's
-## count), then RMB let go; else RMB let go right after the click. Then back in the main loop with nothing showing for a few
-## seconds. `ok`: aimed, one round fired, aimed again when held on, back, nothing after, the mouse captured while
-## aiming (real screen). `shot`: a name to save the viewport under when aiming (and "_again"), "" for none.
-func _rmb_fire(hold_on: bool, shot: String) -> Dictionary:
+const RAPID_CLICKS := 3   # (the Glock may hold only 10 after R: the hand checks spend 3 + 2 x this at most)
+
+
+## The gun's button (RMB) the `kind` way: "click" (down, up), "hold" (down till CDDA's AIM was answered, an LMB click,
+## a second, then up), "esc" (down till aiming, Esc, up), "enter" / "menu" / "focus" (down till aiming, then Enter,
+## F1 opened or the window's focus lost, up a moment later) or "rapid" (RAPID_CLICKS clicks 120 ms apart). Then back in
+## the main loop, the hand's aiming over, and nothing showing for a few seconds. `ok`: back, nothing after, the rounds
+## gone = the shots, the mouse captured while aiming (real screen). `shot`: a name to save the viewport under while
+## aiming, "" for none.
+func _gun_button(kind: String, shot: String) -> Dictionary:
 	await _until(_in_loop, ASK_TIMEOUT_MS, false)
 	var gun := func() -> Dictionary: return _main.world.snapshot.player_gun
 	var rounds0: int = gun.call().get("rounds", -1)
 	var shots0 := _shots
+	var steadies0: int = _main.aim_steadies
 	var refires0: int = _main.aim_refires
 	var aiming := func() -> bool: return _main.request_ui.target_widget() != null
-	await _mouse(MOUSE_BUTTON_RIGHT, true)
-	var aimed := await _until(aiming, ASK_TIMEOUT_MS, false)
-	if shot != "":
-		await _shot(shot)
 	var modes := [Input.mouse_mode]
-	for i in 2:
-		if not aimed or _shots > shots0:
-			break
-		await _mouse(MOUSE_BUTTON_LEFT, true)
-		await _mouse(MOUSE_BUTTON_LEFT, false)
-		if not hold_on:
-			break
-		await _until(func() -> bool: return _shots > shots0, 3000, false)
-	if not hold_on:
-		await _mouse(MOUSE_BUTTON_RIGHT, false)
-	var fired := func() -> bool: return _shots > shots0 and gun.call().get("rounds", -1) < rounds0
-	var hit := await _until(fired, OP_TIMEOUT_MS, false)
-	var again := not hold_on
-	if hold_on:
-		again = await _until(aiming, OP_TIMEOUT_MS, false)
-		modes.append(Input.mouse_mode)
-		if shot != "":
-			await _shot(shot + "_again")
-		await _mouse(MOUSE_BUTTON_RIGHT, false)
+	var lmb := 0
+	var panel := false   # CDDA's aiming panel drawn while the button aims (the user: only the crosshair)
+	match kind:
+		"click":
+			await _mouse(MOUSE_BUTTON_RIGHT, true)
+			await _mouse(MOUSE_BUTTON_RIGHT, false)
+			await _until(func() -> bool: return _shots > shots0, OP_TIMEOUT_MS, false)
+		"hold":
+			await _mouse(MOUSE_BUTTON_RIGHT, true)
+			await _until(func() -> bool: return aiming.call() and _main.aim_steadies > steadies0, OP_TIMEOUT_MS, false)
+			modes.append(Input.mouse_mode)
+			panel = _main.request_ui.panel_drawn()
+			if shot != "":
+				await _shot(shot)
+			await _mouse(MOUSE_BUTTON_LEFT, true)
+			await _mouse(MOUSE_BUTTON_LEFT, false)
+			await create_timer(1.0).timeout
+			lmb = _shots - shots0
+			await _mouse(MOUSE_BUTTON_RIGHT, false)
+			await _until(func() -> bool: return _shots > shots0 + lmb, OP_TIMEOUT_MS, false)
+		"esc":
+			await _mouse(MOUSE_BUTTON_RIGHT, true)
+			await _until(aiming, ASK_TIMEOUT_MS, false)
+			root.push_input(_esc_key())
+			await _until(func() -> bool: return not aiming.call(), ASK_TIMEOUT_MS, false)
+			await _mouse(MOUSE_BUTTON_RIGHT, false)
+		"enter", "menu", "focus":
+			await _mouse(MOUSE_BUTTON_RIGHT, true)
+			await _until(aiming, ASK_TIMEOUT_MS, false)
+			if kind == "enter":
+				var e := InputEventKey.new()
+				e.keycode = KEY_ENTER
+				e.physical_keycode = KEY_ENTER
+				e.pressed = true
+				root.push_input(e)
+			elif kind == "menu":
+				_main.key_menu.open()
+			else:
+				_main.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+			await create_timer(0.5).timeout
+			await _mouse(MOUSE_BUTTON_RIGHT, false)
+			await create_timer(1.0).timeout
+			if kind == "menu":
+				_main.key_menu.close()
+			elif kind == "focus":
+				_main.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+		"rapid":
+			for i in RAPID_CLICKS:
+				await _mouse(MOUSE_BUTTON_RIGHT, true)
+				await _mouse(MOUSE_BUTTON_RIGHT, false)
+				await create_timer(0.12).timeout
 	var back := await _until(func() -> bool: return _in_loop() and not _main._aim_hold, OP_TIMEOUT_MS, false)
-	var stray := await _until(_main.request_ui.is_showing, 3000, false)   # a fire left queued would open one now
+	var stray := await _until(_main.request_ui.is_showing, 3000, false)   # CDDA's aiming again left open, say
 	var what := "%s request" % _live.request.get("kind", "") if stray else "none"
 	if stray:
 		root.push_input(_esc_key())
 		await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var spent := func() -> int: return rounds0 - int(gun.call().get("rounds", -1))
+	await _until(func() -> bool: return spent.call() == _shots - shots0, 3000, false)
 	var real := DisplayServer.get_name() != "headless"
 	var captured := modes.all(func(m: int) -> bool: return m == Input.MOUSE_MODE_CAPTURED)
-	return {"ok": aimed and hit and again and back and not stray and _shots == shots0 + 1 and (captured or not real),
-			"aimed": aimed, "rounds": [rounds0, gun.call().get("rounds", -1)], "kicks": _shots - shots0,
-			"again": again, "refired": _main.aim_refires - refires0, "back": back, "after": what, "modes": modes}
+	return {"ok": back and not stray and not panel and spent.call() == _shots - shots0 and (captured or not real),
+			"kicks": _shots - shots0, "rounds": [rounds0, gun.call().get("rounds", -1)], "lmb": lmb,
+			"steadied": _main.aim_steadies - steadies0, "refired": _main.aim_refires - refires0, "back": back,
+			"after": what, "modes": modes, "panel": panel}
 
 
 ## Teleports the player onto free floor beside the foot of the hub's stairs down (the basement: nothing in sight);

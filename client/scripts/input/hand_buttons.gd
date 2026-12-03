@@ -4,7 +4,9 @@ extends RefCounted
 ## capture the mouse (CursorMode.CAPTURE_VIEWS) the `hand_left` (LMB) and `hand_right` (RMB) actions are the left
 ## and right hand (main or off by HudSettings.hand_for), by what that hand holds and what is under the crosshair
 ## (main.gd _hand_plan), first that fits:
-## - a gun wielded: AIM_BUTTON held aims (CDDA's fire targeting), aiming's click fires, letting go cancels;
+## - a gun wielded, its hand's button (gun_button: the main hand's; user, 2026-12-01): a click fires at the
+##   crosshair at once; held, it aims (CDDA's fire targeting, steadied a step at a time while held); let go, it fires;
+##   Esc while held cancels; CDDA's aiming again after the shot is cancelled unless the button is pressed again;
 ## - a creature in reach: struck with what the hand holds, or punched (a crowbar is a tool and a weapon);
 ## - a tool or container (USE_CATEGORIES): CDDA's examine of the square you face (USE_ACTION by queue_action_at:
 ##   CDDA's own menus and prompts, nothing starts without them; not E's fp3d_use, which fills, pours and siphons
@@ -22,7 +24,7 @@ extends RefCounted
 
 const LEFT := &"hand_left"
 const RIGHT := &"hand_right"
-## The button that aims a wielded gun while held (the left one fires: aiming's click).
+## The button of a right-handed player's gun hand (gun_button), the default.
 const AIM_BUTTON := RIGHT
 ## CDDA item categories that a click uses on what you face (no creature in reach).
 const USE_CATEGORIES: Array[String] = ["tools", "container"]
@@ -32,6 +34,12 @@ const USE_ACTION := "examine"
 const HAND_IDS := {LEFT: "mouse", RIGHT: "mouse_r"}
 ## Both hands carrying: each item floats this far to its side of the crosshair (the left button's left), metres.
 const CARRY_SIDE_M := 0.2
+
+
+## The button of the hand the wielded gun is in: the main hand's (HudSettings.hand_for), the right unless
+## `left_hand_main`.
+static func gun_button(left_hand_main: bool) -> StringName:
+	return LEFT if left_hand_main else RIGHT
 
 
 ## What a hand holding an item of `def` (null: nothing) does with a click: "empty", "gun", "use" or "strike".
@@ -48,8 +56,8 @@ static func kind_of(def: IdTables.Def) -> String:
 ## A press of `button`: "aim", "use", "strike", "grab" (else stairs) or "stairs" (only stairs, if any). `kind`: what
 ## that hand holds (kind_of); `gun_wielded`: a gun in the main hand; `creature`: an aimed strike would reach a
 ## creature under the crosshair (click_strike not "").
-static func plan(button: StringName, kind: String, gun_wielded: bool, creature: bool) -> String:
-	if button == AIM_BUTTON and gun_wielded:
+static func plan(button: StringName, kind: String, gun_wielded: bool, creature: bool, gun_hand := AIM_BUTTON) -> String:
+	if button == gun_hand and gun_wielded:
 		return "aim"
 	if creature:
 		return "strike"

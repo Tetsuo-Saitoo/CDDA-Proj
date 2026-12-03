@@ -73,11 +73,24 @@ var item_actions: ItemActions     # one-item take / put / drop for mouse and VR 
 var hands: Hands                  # the hands (mouse, VR controllers): targets, holding, letting go
 var cursor := CursorMode.new()    # the flat screen's mouse mode: captured in first person, the cursor on demand
 var _window_focused := true   # false while the game window has lost focus: the cursor is freed
-var _aim_hold := false   # HandButtons: the aim button sent CDDA's fire and is still held (letting go cancels)
-var _aim_fired := false  # a shot went since the last target prompt: still held, it aims again
+var _aim_hold := false   # HandButtons: a gun hand's press sent CDDA's fire, till the game is back idle after it
+var _aim_button := HandButtons.AIM_BUTTON   # that press's button: held aims, let go fires
+var _aim_press_ms := 0   # when it was pressed (held HOLD_AIM_MS: the aim steadies)
+var _aim_shot := false   # let go: the shot went (CDDA's aiming again after it is cancelled)
+var _aim_next := false   # pressed again after the shot: CDDA's aiming again is that press's (none: fire again)
+var _aim_steady := 0     # the target request the last AIM (a steadying step) answered: one per request
+var _aim_step_ms := 0    # when that AIM went (AIM_STEP_MS apart: the aim steadies over the hold, not at once)
 var _aim_ms := -1        # since when no target prompt shows (the fire on its way, a shot's turn); -1: one shows
 var _aim_req := 0        # the request showing when the button's fire was queued: it still answers that one
-var aim_refires := 0     # times the held aim button fired again itself (nothing in sight: CDDA didn't aim again)
+var _aim_late_until := 0 # after the hand's aiming: CDDA's aiming again that comes this late is cancelled too
+var aim_refires := 0     # pressed again after a shot with nothing in sight (CDDA didn't aim again): fired again
+var aim_steadies := 0    # AIM answers sent while a gun hand's button was held (each a steadying step)
+const HOLD_AIM_MS := 250   # a gun hand's button held this long aims (shorter: a click, fired at once)
+const AIM_STEP_MS := 100   # held: at most one AIM step this often (each spends CDDA's own aim time)
+## A target request's actions that shoot nothing (contracts/ui_requests.md); any other answered while a gun's button
+## aims was its shot.
+const AIM_KEEPS: Array[String] = ["AIM", "STOPAIM", "SWITCH_MODE", "SWITCH_AMMO", "TOGGLE_UNLOAD_RAS_WEAPON"]
+const AIM_LATE_MS := 1500  # CDDA's aiming again this soon after the hand's aiming ended is cancelled
 ## Aiming by the aim button gives up after this long with CDDA's main loop asking but its queue not taken (a
 ## paused clock); while the game is busy or another prompt shows it waits on.
 const AIM_WAIT_MS := 10000
@@ -264,7 +277,6 @@ func _ready() -> void:
 		var i := world.snapshot.player_wielded if world.snapshot != null else 0
 		var d: IdTables.Def = world.tables.def_at("itype", i) if world.tables != null and i > 0 else null
 		return d if d != null and d.gun != "" else null
-	aim.fired.connect(func() -> void: _aim_fired = true)   # HandButtons: still holding the aim button aims again
 	add_child(aim)
 	request_ui.get_parent().add_child(aim.crosshair)
 	request_ui.get_parent().move_child(aim.crosshair, request_ui.get_index())
@@ -1316,6 +1328,10 @@ func _on_live_request(req: Dictionary) -> void:
 
 
 func _on_request_answered(a: Dictionary) -> void:
+	var act: Variant = a.get("action")
+	if _aim_hold and not _aim_shot and act is String and act != "" and not act in AIM_KEEPS:
+		_aim_shot = true   # fired another way while a gun's button is held (Enter, F, 1-9's aimed shots, a click):
+		_aim_next = false  # that was its shot
 	if live != null and not live.answer(a):
 		push_warning("live: bridge refused the answer %s" % a)
 
@@ -1461,6 +1477,14 @@ func _hand_button(event: InputEvent) -> bool:
 			button = b
 	if button == StringName():
 		return false
+	if _aim_hold and button == _aim_button and _aim_shot:
+		_aim_next = true   # pressed again right after the shot: CDDA's aiming again is this press's (else a new fire)
+		_aim_press_ms = Time.get_ticks_msec()
+		return true
+	if not _aim_hold and Time.get_ticks_msec() <= _aim_late_until and request_ui.target_widget() != null \
+			and _hand_plan(button)[0] == "aim":
+		_aim_start(button, int(live.request.get("id", 0)) if live != null else 0)   # CDDA's aiming again: this press's
+		return true
 	if grab.holds(button) or _aim_hold or (live != null and (not _in_main_loop() or live.queued_actions() > 0)) \
 			or (not grab.ask.is_empty() and Time.get_ticks_msec() <= int(grab.ask["until"])):
 		# that hand holds something already (the other one may grab), aiming, the game is busy, or the other hand's
@@ -1483,11 +1507,36 @@ func _hand_button(event: InputEvent) -> bool:
 	else:
 		var req := int(live.request.get("id", 0))
 		if _queue_act(plan[1]) and plan[0] == "aim":
-			_aim_hold = true
-			_aim_ms = Time.get_ticks_msec()
-			_aim_fired = false
-			_aim_req = req
+			_aim_start(button, req)
 	return true
+
+
+## A gun hand's aiming is cut short: the window lost focus (Godot lets go of its buttons) or a screen that takes the
+## keys is open (F1, inspect, character, work view, map): letting go there is no shot.
+func _aim_cut() -> bool:
+	return not _window_focused or key_menu.visible or inspect.visible or character.visible or work_view.visible \
+			or map_view.visible
+
+
+## A gun hand's press sent CDDA's fire (`req`: the request showing then): its aiming starts.
+func _aim_start(button: StringName, req: int) -> void:
+	var now := Time.get_ticks_msec()
+	_aim_hold = true
+	_aim_button = button
+	_aim_press_ms = now
+	_aim_shot = false
+	_aim_next = false
+	_aim_steady = 0
+	_aim_ms = now
+	_aim_req = req
+	_aim_late_until = 0
+
+
+## The hand's aiming is over (back idle, or given up); CDDA's aiming again that still comes is cancelled a while.
+func _aim_end(now: int) -> void:
+	_aim_hold = false
+	_aim_next = false
+	_aim_late_until = now + AIM_LATE_MS
 
 
 ## What a press of hand button `button` does now: [HandButtons.plan's intent, the action to queue ("" for grab and
@@ -1500,7 +1549,7 @@ func _hand_plan(button: StringName) -> Array:
 			if it is ItemRef and world.tables != null else null
 	var oct := _octant(Vector2(0, 1))
 	var gun: bool = aim.wielded_gun.is_valid() and aim.wielded_gun.call() != null
-	if HandButtons.plan(button, "", gun, false) == "aim":
+	if HandButtons.plan(button, "", gun, false, HandButtons.gun_button(hud_settings.left_handed())) == "aim":
 		return ["aim", "fire", null]
 	var strike := ""
 	var cam := get_viewport().get_camera_3d()
@@ -1518,29 +1567,52 @@ func _hand_plan(button: StringName) -> Array:
 	return [intent, "", null]
 
 
-## Aiming by the aim button (HandButtons). A target prompt that shows (the button's fire, CDDA's own aiming again
-## after a shot or a quick reload) stays while the button is held and is cancelled once it is let go. With none
-## showing, a prompt may still be on its way until the game is back idle: its main loop asking (a timed request,
-## the only kind CDDA's main loop sends) with nothing queued, and not the request the button's fire answers. Till
-## then a release waits, so what comes is cancelled. Back idle: still held after a shot, the button fires again
-## (CDDA didn't aim again: nothing in sight); else aiming is over (let go, Esc, a refused fire).
+## A gun hand's aiming (HandButtons, user 2026-12-01). The target prompt its fire brings: the button let go (a click,
+## or after holding) fires at the crosshair; still held past HOLD_AIM_MS, each prompt is answered with AIM (CDDA
+## steadies a step, spending the time, and asks again) till it is let go; Esc cancels it (request_ui). After the
+## shot CDDA aims again by itself: cancelled, unless the button was pressed again meanwhile (that press's prompt,
+## or, back idle with nothing in sight, its fire queued again). With no prompt showing, one may still be on its way
+## until the game is back idle: its main loop asking (a timed request) with nothing queued and not the request the
+## fire answers; then the aiming is over, and CDDA's aiming again that still comes within AIM_LATE_MS is cancelled
+## too (it could stay open, nobody holding the button: the bug the user saw).
 func _hand_aim_tick() -> void:
-	if not _aim_hold:
-		return
 	var tw := request_ui.target_widget()
-	var held := Input.is_action_pressed(HandButtons.AIM_BUTTON)
 	var now := Time.get_ticks_msec()
+	if not _aim_hold:
+		if tw != null and now <= _aim_late_until and tw.allow_cancel:
+			_aim_late_until = 0
+			tw.cancel()
+		return
+	if _aim_cut():
+		_aim_shot = true   # the window lost focus (its buttons let go) or a screen opened: no shot (also after a
+		_aim_next = false  # press again), it's over
 	if tw != null:
 		_aim_ms = -1
-		_aim_fired = false   # aiming (again): nothing more to send
 		_aim_req = 0
-		if not held:
-			_aim_hold = false
+		if _aim_shot and not _aim_next:
 			if tw.allow_cancel:
 				tw.cancel()
+			return
+		if _aim_shot:   # pressed again right after the shot: this prompt is that press's
+			_aim_shot = false
+			_aim_next = false
+			_aim_steady = 0
+		var req := int(live.request.get("id", 0)) if live != null else 0
+		if not Input.is_action_pressed(_aim_button):
+			_aim_shot = true
+			var cam := get_viewport().get_camera_3d()
+			# at the crosshair, the screen centre: the hands only act in the views that capture the mouse
+			if cam == null or not aim.on_fire(cam, get_viewport().get_visible_rect().size / 2.0, true):
+				tw.fire()
+		elif now - _aim_press_ms >= HOLD_AIM_MS and req != _aim_steady and now - _aim_step_ms >= AIM_STEP_MS \
+				and "AIM" in tw.actions:
+			_aim_steady = req
+			_aim_step_ms = now
+			aim_steadies += 1
+			tw.press(tw.actions.find("AIM"))
 		return
 	if live == null or live.state != "running":
-		_aim_hold = false
+		_aim_end(now)
 		return
 	var req := int(live.request.get("id", 0))
 	if _aim_ms < 0 or not live.request.get("timed", false):
@@ -1548,18 +1620,15 @@ func _hand_aim_tick() -> void:
 		return
 	if live.queued_actions() > 0 or req == _aim_req:
 		if now - _aim_ms > AIM_WAIT_MS:
-			_aim_hold = false   # the main loop doesn't take the queue (a paused clock)
+			_aim_end(now)   # the main loop doesn't take the queue (a paused clock)
 		return   # the fire still on its way: a prompt may come
-	if held and _aim_fired:
-		_aim_fired = false
-		_aim_ms = now
-		_aim_req = req
-		if _queue_act("fire"):
-			aim_refires += 1
-		else:
-			_aim_hold = false
-	else:
-		_aim_hold = false
+	if _aim_shot and _aim_next and _queue_act("fire"):   # pressed again, nothing in sight (CDDA didn't aim again)
+		aim_refires += 1
+		var pressed := _aim_press_ms
+		_aim_start(_aim_button, req)
+		_aim_press_ms = pressed
+		return
+	_aim_end(now)
 
 
 ## A hand or key action out to CDDA; a strike at a square (AimController.strike_square: a knight's move off, or a
@@ -1568,6 +1637,8 @@ func _hand_aim_tick() -> void:
 func _queue_act(act: String) -> bool:
 	if _held_by_pause():
 		return false
+	if not _aim_hold:
+		_aim_late_until = 0   # a key's own fire (F) brings its own aiming: not one to cancel
 	if act == AimController.AT_ACTION or act == AimController.SMASH_AT:
 		var sq: Variant = aim.strike_square(act)
 		return sq is Vector3i and live.queue_action_at(AimController.cdda_action(act), sq)
@@ -2289,6 +2360,8 @@ func _setup_hud() -> void:
 	request_ui.direction_mapper = _screen_step
 	request_ui.world_state = func() -> Array: return [world.snapshot, world.tables]
 	request_ui.held = func() -> bool: return key_menu != null and key_menu.visible   # F1: its fields get the keys
+	request_ui.quiet_target = func() -> bool:   # a gun's button aims: no aiming panel, only the crosshair (user)
+		return vr == null and (_aim_hold or Time.get_ticks_msec() <= _aim_late_until)
 	request_ui.answered.connect(_on_request_answered)
 	request_ui.queue_after.connect(func(acts: PackedStringArray) -> void:
 		for a in acts:
@@ -2810,8 +2883,9 @@ func _help() -> String:
 	var cut := "%s/%s" % [k.call(&"cutaway_up"), k.call(&"cutaway_down")]
 	var looks: String = ("mouse looks  %s cursor" % k.call(&"cursor")) if _fp_active() and CursorMode.captures(view_mode) \
 			else ("%s look" % k.call(&"look"))   # CursorMode: first person keeps the mouse captured
-	var hands_txt: String = ("%s %s hands: strike or punch, hold: grab / carry (wheel: nearer / farther), a tool: use; a gun: hold %s aim, %s fire" % [
-			k.call(HandButtons.LEFT), k.call(HandButtons.RIGHT), k.call(HandButtons.AIM_BUTTON), k.call(&"click")]) \
+	var hands_txt: String = ("%s %s hands: strike or punch, hold: grab / carry (wheel: nearer / farther), a tool: use; a gun: %s click fires, hold aims, let go fires" % [
+			k.call(HandButtons.LEFT), k.call(HandButtons.RIGHT),
+			k.call(HandButtons.gun_button(hud_settings.left_handed()))]) \
 			if _fp_active() and CursorMode.captures(view_mode) \
 			else ("%s take, hold on a door and drag to open, hold on an item to carry it (wheel: nearer / farther)" % k.call(&"click"))
 	var out := "%s  %s look at (again: close)  %s  %s take it  " % [looks, k.call(&"look_at"), hands_txt, k.call(&"use_held")]
@@ -2919,6 +2993,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if InputActions.pressed(event, ClockControl.PAUSE) and live != null and live.state == "running":
 		grab.flash(toggle_time_pause())
 		return
+	if vr == null and (_aim_hold or Time.get_ticks_msec() <= _aim_late_until) and _hand_button(event):
+		return   # a gun hand aims (or CDDA aims again late): the other button is its own hand's, not aiming's click
 	if vr == null and aim.handle_event(event, get_viewport().get_camera_3d()):
 		return
 	if vr == null and live != null and _in_main_loop() and InputActions.pressed(event, &"use_held") \
