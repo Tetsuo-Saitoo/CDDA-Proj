@@ -124,6 +124,20 @@ Dictionary request_dict( const fp3d::ui_request &r )
             d["dispersion_typical"] = r.dispersion_typical;
         }
         d["weapon_wielded"] = r.weapon_wielded;
+        d["weapon_offhand"] = r.weapon_offhand;
+        d["hand"] = to_godot( r.hand );
+        // FIRE_OTHER (fp3d/held.h): the other held gun, fired from this aim
+        if( !r.other_hand.empty() ) {
+            Dictionary other;
+            other["hand"] = to_godot( r.other_hand );
+            if( positive( r.other_dispersion ) ) {
+                other["dispersion"] = r.other_dispersion;
+            }
+            if( positive( r.other_dispersion_typical ) ) {
+                other["dispersion_typical"] = r.other_dispersion_typical;
+            }
+            d["other"] = other;
+        }
     } else if( r.kind == fp3d::request_kind::shot ) {
         d["shot_error"] = std::isfinite( r.shot_error ) ? r.shot_error : 0.0f;
         d["shot_angle"] = std::isfinite( r.shot_angle ) ? r.shot_angle : 0.0f;
@@ -569,8 +583,22 @@ bool CddaSim::queue_item_action( const Dictionary &d )
         a.op = fp3d::item_op::mod_add;
     } else if( op == "mod_remove" ) {
         a.op = fp3d::item_op::mod_remove;
+    } else if( op == "gun_mode" ) {
+        a.op = fp3d::item_op::gun_mode;
     } else {
         return false;
+    }
+    // gun_mode: the mode's id (required); only gun_mode has it. The sim checks it against the gun's modes.
+    if( !field( d, "mode", Variant::STRING, v ) || d.has( "mode" ) != ( a.op == fp3d::item_op::gun_mode ) ) {
+        return false;
+    }
+    if( d.has( "mode" ) ) {
+        const String mode = v;
+        // Characters first: a text longer than that in characters is longer still in bytes.
+        if( mode.length() > static_cast<int64_t>( fp3d::max_gun_mode_id_bytes ) ) {
+            return false;
+        }
+        a.mode = to_std( mode );
     }
     // cook: the recipe (required) and the batch (1 if left out); only cook has them. The sim checks them again.
     if( !field( d, "recipe", Variant::STRING, v ) || d.has( "recipe" ) != ( a.op == fp3d::item_op::cook ) ) {

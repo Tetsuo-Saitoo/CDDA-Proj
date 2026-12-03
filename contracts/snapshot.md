@@ -151,6 +151,7 @@ struct player_view {
     std::vector<item_state_view> item_states;   // live item tiles (2026-11-17): what items show of their state; cap 512
     std::vector<item_amount_view> item_amounts;   // exact numbers (G2, 2026-11-17): every carried item, then those in reach; cap 1024
     optional<gun_view> wielded_gun;          // JSON "wielded_gun", only when the wielded item is a gun
+    optional<gun_view> offhand_gun;          // JSON "offhand_gun" (2026-12-01), only when the off-hand item (bridge_api.md "Held items") is a gun; no `fits`
     std::vector<effect_view> effects;        // what CDDA's @ screen lists (effects with no display name left out); cap 64
     mood_view mood;                          // CDDA's morale screen (2026-11-12)
     optional<activity_view> activity;        // JSON "activity", only while an activity runs (2026-11-17)
@@ -199,8 +200,18 @@ struct gun_view { uint32 type /* itype */; int16 dirt /* CDDA's fouling 0..10000
                   // Gun mods by hand (2026-11-17), always present on a bridge that has them:
                   std::vector<gun_mod_view> mods;    // what the gun has, CDDA's order, cap 16
                   std::vector<gun_slot_view> slots;  // its slots as they are now, cap 16
-                  std::vector<gun_fit_view> fits;    // every carried gun mod that isn't in a gun, cap 32
+                  std::vector<gun_fit_view> fits;    // every carried gun mod that isn't in a gun, cap 32 (wielded_gun only)
+                  // Fire modes (2026-12-01), always present on a bridge that has them:
+                  std::vector<gun_mode_view> modes;  // CDDA's fire modes for it, in CDDA's order (its own, an underbarrel's, a mod's); cap 16
+                  int16 mode;                        // index into `modes` of the current one; -1 when none is (never for a working gun)
                 };
+struct gun_mode_view { std::string id; std::string name; int32 shots; uint8 flags; };
+    // JSON row: [id, name, shots, flags]. id: CDDA's gun_mode_id, what the item op `gun_mode` and the target
+    // request's SET_MODE take ("DEFAULT", "AUTO", ...; a gunmod's starts with its location and a space), up to 64
+    // bytes of printable ASCII. name: CDDA's mode name as its fire screen shows it ("semi-auto", "auto",
+    // "high auto", a mod's mode), colour tags removed, up to 32 columns. shots: rounds one trigger pull fires
+    // (1 single, more a burst), 0..100000. flags: 1 = a reach attack (CDDA's MELEE mode, a bayonet), not a shot.
+    // Ids, not indexes, pick a mode: an index can name another mode once a mod comes or goes.
 struct gun_mod_view  { uint64 uid; uint32 type; std::string location; uint8 flags; };
     // JSON row: [uid, type, location, flags]. uid: the mod's item handle, as the `mod_remove` item action takes it
     // (installed mods are not in the carried `items`). location: the id-table `gunmod_location` ("" if not plain).
