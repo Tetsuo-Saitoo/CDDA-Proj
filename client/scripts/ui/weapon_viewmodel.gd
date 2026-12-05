@@ -20,6 +20,8 @@ extends Node3D
 ## same layout as the VR gun (GunMods.slot / dress). A sight mod (SIGHT_LOCATIONS) raises the aimed gun so the eye
 ## looks over the sight (aimed_pose); the shot still flies along the eye's line, and its spread stays CDDA's
 ## (which already counts the sight). Scopes don't zoom: the bridge sends no sight numbers yet.
+## The off hand's gun is a second viewmodel (main.gd's off_viewmodel, `off_hand`): the other side, fed by
+## `show_gun(Snapshot.player_offhand_gun)`, kicked by AimController.off_shot_went.
 
 const REST := Vector3(0.22, -0.2, -0.42)
 const AIMED := Vector3(0.0, -0.13, -0.38)
@@ -76,6 +78,16 @@ var left_handed := false:
 		left_handed = v
 		_base = rest()
 		position = _base
+## The off hand's gun (main.gd's second viewmodel, show_gun): it rests on the other side from the main hand's
+## (rest()); aimed it comes to the middle as the main one does.
+var off_hand := false:
+	set(v):
+		if v == off_hand:
+			return
+		off_hand = v
+		_base = rest()
+		position = _base
+var kicks := 0           # kick() calls (tests)
 var _sway := 0.0         # 0..1, eased toward sway_arcmin / SWAY_FULL_ARCMIN
 var _sway_t := 0.0
 var _grime_mats: Array[ShaderMaterial] = []
@@ -98,9 +110,23 @@ func _init() -> void:
 	position = rest()
 
 
-## Where the gun rests: REST, mirrored to the left when left_handed.
+## Where the gun rests: REST, mirrored to the left when left_handed; the off hand's on the other side.
 func rest() -> Vector3:
-	return Vector3(-REST.x, REST.y, REST.z) if left_handed else REST
+	return Vector3(-REST.x, REST.y, REST.z) if left_handed != off_hand else REST
+
+
+## A held gun as the snapshot sends it (Snapshot.player_gun / player_offhand_gun: {type, dirt, faults, suppressed,
+## mods}; {} or anything else for none): its model, grime, jam, suppressor and mods in one go.
+func show_gun(gun: Variant, tables: IdTables) -> void:
+	var g: Dictionary = gun if gun is Dictionary else {}
+	var idx: Variant = g.get("type", 0)
+	set_item(idx if idx is int and idx > 0 else 0, tables)
+	var d: Variant = g.get("dirt", -1)
+	set_dirt(d if d is int else -1)
+	var f: Variant = g.get("faults", [])
+	set_faults(f if f is Array else [])
+	suppressed = g.get("suppressed", false) == true
+	set_mods(GunMods.mods_of(g))
 
 
 ## The shape for an itype definition (null = empty hands).
@@ -254,6 +280,7 @@ static func grime_for(d: int) -> float:
 
 
 func kick() -> void:
+	kicks += 1
 	_kick = 1.0
 	if _flash == null or not flashes or suppressed or _flash_wait > 0.0:
 		return   # no gun, flashes off, a suppressor, or too soon after the last flash

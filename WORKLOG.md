@@ -1,5 +1,7 @@
 # WORKLOG
 
+- 2026-12-04 — A gun held in the off hand is now drawn in first person on the flat screen, on the other side from the main gun, and kicks on its own when it fires (LMB, or let go after both aim); aiming it brings it to the middle. Changing the main hand in F1 now moves the guns at once. VR unchanged. Client and live combat tests pass on Windows and Linux; checked on a real screen.
+
 - 2026-12-04 — Target requests in Godot now carry `gun_mode` and `other.gun_mode` (the GDExtension left them out); the off-hand gun in the snapshot skips a lone gunmod.
 - 2026-12-04 — Mouse slice 3, part 2 (user): fire modes by the mouse. A small bubble by each held gun shows its mode; while aiming, the wheel highlights the next mode and middle click picks it, no menu. LMB fires an off-hand gun; both buttons held aim both guns, and the second one let go fires from the same aim.
 - 2026-12-01 — Gun fire modes and off-hand guns (lead-bridge): the snapshot lists each held gun's fire modes; item op `gun_mode` and the aim's SET_MODE / SET_MODE_OTHER switch them by CDDA's mode id; `fp3d_fire_off` aims the off-hand gun; FIRE_OTHER fires the other held gun from the same CDDA aim. CDDA's checks and costs throughout; FIRE_TWOHAND guns refused from the off hand.
