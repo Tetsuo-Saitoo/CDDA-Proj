@@ -126,10 +126,12 @@ Dictionary request_dict( const fp3d::ui_request &r )
         d["weapon_wielded"] = r.weapon_wielded;
         d["weapon_offhand"] = r.weapon_offhand;
         d["hand"] = to_godot( r.hand );
-        // FIRE_OTHER (fp3d/held.h): the other held gun, fired from this aim
+        d["gun_mode"] = to_godot( r.gun_mode );
+        // The other held gun (fp3d/held.h): its mode, and while it can fire from this aim (FIRE_OTHER) its spread
         if( !r.other_hand.empty() ) {
             Dictionary other;
             other["hand"] = to_godot( r.other_hand );
+            other["gun_mode"] = to_godot( r.other_gun_mode );
             if( positive( r.other_dispersion ) ) {
                 other["dispersion"] = r.other_dispersion;
             }
