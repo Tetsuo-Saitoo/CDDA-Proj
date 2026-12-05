@@ -33,6 +33,7 @@ func run(root: Node, check: Callable) -> void:
 	_test_options()
 	_test_cursor_mode()
 	_test_hand_buttons()
+	_test_gun_modes()
 	_test_hints()
 	_test_hints_vr()
 	_test_busy_note()
@@ -1577,6 +1578,52 @@ func _settings_forms(hints_path: String, hotbar_path: String, hud_path: String) 
 ## action (Space, which the outside view's fly up shares); F1's box saves the toggle, a bad file leaves it off.
 ## HandButtons (mouse slice 2): what a hand holds decides a click; the right button aims a wielded gun; a tool's
 ## click is CDDA's examine; the buttons' defaults are click's and look's (other views), keys 1 / 2 stay strikes.
+## Slice 3, part 2: GunModes (the wheel's highlight, MMB's pick, the request's guns checked) and the bubble.
+func _test_gun_modes() -> void:
+	print("ui: gun modes")
+	var modes := [{"id": "DEFAULT", "name": "semi-auto", "shots": 1, "flags": 0},
+			{"id": "BURST", "name": "3 rd.", "shots": 3, "flags": 0}, {"id": "AUTO", "name": "auto", "shots": 4, "flags": 0}]
+	var g := GunModes.new()
+	var steps := [g.step("main", modes, "DEFAULT", 1), g.step("main", modes, "DEFAULT", 1),
+			g.step("main", modes, "DEFAULT", 1), g.step("main", modes, "DEFAULT", -1)]
+	_check.call(steps == ["BURST", "AUTO", "DEFAULT", "AUTO"],
+			"gun modes: the wheel steps from the current mode and wraps both ways (%s)" % [steps])
+	var lab := GunModes.label(modes, "DEFAULT", g.lit("main"))
+	var picked := g.take("main")
+	_check.call(lab == "semi-auto  > auto (MMB)" and picked == "AUTO" and g.lit("main") == ""
+			and GunModes.label(modes, "AUTO", "") == "auto" and GunModes.label(modes, "GONE", "") == "?",
+			"gun modes: the bubble shows the mode and the highlighted one; MMB takes it once; an unknown id is ? (%s)"
+			% [lab])
+	var from_gone := [GunModes.new().step("main", modes, "GONE", 1), GunModes.new().step("main", modes, "GONE", -1)]
+	_check.call(from_gone == ["DEFAULT", "AUTO"] and GunModes.label(modes, "DEFAULT", "AUTO", "G") == "semi-auto  > auto (G)",
+			"gun modes: the current mode unknown: the wheel starts at the first (or the last going back); the bubble "
+			+ "names the pick key as bound (%s)" % [from_gone])
+	var off := g.step("off", [], "", 1)
+	var none := g.step("nobody", modes, "DEFAULT", 1)
+	_check.call(off == "" and none == "" and g.lit("off") == "" and g.lit("main") == "",
+			"gun modes: no modes or no such hand: nothing highlighted, per gun")
+	var bad_ids := ["", "x".repeat(65), "AUTO\n", "AUTOé", 7, null, " AUTO", "AUTO ", "under  barrel"]
+	var ok_ids := ["AUTO", "underbarrel DEFAULT", "x".repeat(64)]
+	_check.call(bad_ids.all(func(v: Variant) -> bool: return not GunModes.valid_id(v))
+			and ok_ids.all(func(v: Variant) -> bool: return GunModes.valid_id(v)),
+			"gun modes: a mode id is 1-64 printable ASCII, single spaces inside only, anything else refused")
+	var rm := GunModes.request_modes({"hand": "main", "gun_mode": "AUTO", "other": {"hand": "off", "gun_mode": "DEFAULT"}})
+	var hostile := [GunModes.request_modes({"hand": "left", "gun_mode": "AUTO"}),
+			GunModes.request_modes({"hand": "main", "gun_mode": 3, "other": "off"}),
+			GunModes.request_modes({"hand": "off", "gun_mode": "A", "other": {"hand": "off", "gun_mode": "B"}})]
+	_check.call(rm == {"main": "AUTO", "off": "DEFAULT"} and hostile == [{}, {}, {"off": "A"}]
+			and GunModes.aimed_hand({"hand": "off"}) == "off" and GunModes.aimed_hand({"hand": 1}) == "",
+			"gun modes: a target request's guns read only when well formed (%s %s)" % [rm, hostile])
+	var b := GunModeBubble.new()
+	b.size = Vector2(1600, 900)
+	b.show_guns({"right": "semi-auto", "left": ""})
+	var shown := [b.text_of("right"), b.text_of("left")]
+	b.show_guns({})
+	_check.call(shown == ["semi-auto", ""] and b.text_of("right") == "",
+			"gun bubble: a bubble by each held gun's side, hidden without one (%s)" % [shown])
+	b.free()
+
+
 func _test_hand_buttons() -> void:
 	var gun := IdTables.Def.new()
 	gun.gun = "rifle"

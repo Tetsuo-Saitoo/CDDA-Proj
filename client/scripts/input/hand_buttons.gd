@@ -26,6 +26,8 @@ const LEFT := &"hand_left"
 const RIGHT := &"hand_right"
 ## The button of a right-handed player's gun hand (gun_button), the default.
 const AIM_BUTTON := RIGHT
+## A gun in the off hand: its button queues this (CDDA's fire for that gun, the bridge's; slice 3, part 2).
+const OFF_FIRE := "fp3d_fire_off"
 ## CDDA item categories that a click uses on what you face (no creature in reach).
 const USE_CATEGORIES: Array[String] = ["tools", "container"]
 ## What such a click asks CDDA for, at the square you face (LiveSession.queue_action_at).

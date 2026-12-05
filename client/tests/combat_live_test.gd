@@ -126,6 +126,8 @@ func _run() -> void:
 	if _live.state == "running":
 		await _hand_gun_live()
 	if _live.state == "running":
+		await _gun_modes_live()
+	if _live.state == "running":
 		await _hand_tool_live()
 	var all := not "--hands-only" in OS.get_cmdline_user_args()   # a real-screen run of the mouse hands alone
 	if all and _live.state == "running":
@@ -210,8 +212,7 @@ func _hand_gun_live() -> void:
 			("hands: RMB held aims (CDDA's AIM %d time(s)), an LMB click meanwhile fires nothing, letting go fires one "
 			+ "round, nothing open after (%s)") % [held["steadied"], held])
 	var enter := await _gun_button("enter", "")
-	var spent: int = int(enter["rounds"][0]) - int(enter["rounds"][1])   # (Enter's FIRE is CDDA's own: no kick)
-	_check(enter["back"] and enter["after"] == "none" and spent == 1 and enter["kicks"] == 0,
+	_check(enter["ok"] and enter["kicks"] == 0,
 			"hands: RMB held, Enter fires the hidden aiming: one round, letting go after fires no second (%s)" % [enter])
 	for k: String in ["menu", "focus"]:
 		var cut := await _gun_button(k, "")
@@ -238,7 +239,177 @@ func _hand_gun_live() -> void:
 		await _face(back0, CHEST_M)
 
 
-const RAPID_CLICKS := 3   # (the Glock may hold only 10 after R: the hand checks spend 3 + 2 x this at most)
+## Slice 3, part 2 (the user, 2026-12-01): fire modes and an off-hand gun by the mouse. The SCAR-L wielded: RMB held
+## aims, the wheel highlights its next mode (the bubble by the gun shows it), MMB picks it (CDDA switches at once, no
+## menu: SET_MODE), let go fires in it. Then a Glock 17 (spawned, reloaded) in the main hand and the kit's Glock 19
+## (reloaded) in the off hand, a fresh zombie ahead: both held aim both, RMB let go fires the 17, LMB let go then fires
+## the 19 from that same aim (FIRE_OTHER); LMB alone fires the 19 (fp3d_fire_off). The 19 is put away after. (Pistols:
+## CDDA's off-hand list has one-handed items only, and the 870 is two-handed for the test character.)
+func _gun_modes_live() -> void:
+	if not await _wield("scar", "scar_l"):
+		return
+	await _face(_ahead(3, 0), CHEST_M)
+	var gun := func() -> Dictionary: return _main.world.snapshot.player_gun
+	var modes: Array = gun.call().get("modes", [])
+	var mode0 := str(gun.call().get("mode_id", ""))
+	_check(modes.size() >= 2 and mode0 != "", "modes: the SCAR-L's fire modes (%s, now %s)" % [modes, mode0])
+	if modes.size() < 2:
+		return
+	var aiming := func() -> bool: return _main.request_ui.target_widget() != null
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	await _until(aiming, ASK_TIMEOUT_MS, false)
+	await _mouse(MOUSE_BUTTON_WHEEL_DOWN, true)
+	await _mouse(MOUSE_BUTTON_WHEEL_DOWN, false)
+	await process_frame
+	var want: String = _main.gun_modes.lit("main")
+	var lit_text: String = _main.gun_bubble.text_of("right")
+	await _shot("gun_mode_bubble")   # (--shots: the bubble by the gun, the wheel's highlight in it)
+	var name := GunModes.name_of(modes, want)
+	await _mouse(MOUSE_BUTTON_MIDDLE, true)
+	await _mouse(MOUSE_BUTTON_MIDDLE, false)
+	var switched := await _until(func() -> bool:   # still aiming, the bubble names the new mode
+			return aiming.call() and _main._aim_hold and _main.gun_bubble.text_of("right") == name, OP_TIMEOUT_MS, false)
+	var rounds0: int = gun.call().get("rounds", -1)
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	await _until(func() -> bool: return _in_loop() and not _main._aim_hold, OP_TIMEOUT_MS, false)
+	var now_in := await _until(func() -> bool: return str(gun.call().get("mode_id", "")) == want, OP_TIMEOUT_MS, false)
+	var spent: int = rounds0 - int(gun.call().get("rounds", -1))
+	_check(want != "" and want != mode0 and switched and now_in and spent >= 1 and lit_text.contains("(%s)" % InputActions.key_of(&"gun_mode_pick"))
+			and _main.gun_bubble.text_of("right") == name and not _main.request_ui.is_showing(),
+			("modes: RMB held, the wheel highlights %s (bubble \"%s\"), MMB switches to it with no menu (%s), let go "
+			+ "fires in it (%d round(s), mode now %s: %s); the bubble then shows \"%s\" (a panel: %s)")
+			% [want, lit_text, switched, spent, gun.call().get("mode_id"), now_in, _main.gun_bubble.text_of("right"),
+			_main.request_ui.is_showing()])
+	await _two_guns_live()
+
+
+## _gun_modes_live's second half: the two Glocks (see there).
+func _two_guns_live() -> void:
+	var g17 := _cp.tables.index_of("itype", "glock_17")
+	if g17 < 0:
+		print("  (two guns not tried: no glock_17 in this game's data)")
+		return
+	# the kit's 19 first (low: it takes a 10-round magazine), then the 17 (only the kit's 17-round magazine fits it)
+	if not await _wield("glock", "glock_19"):
+		return
+	if int(_main.world.snapshot.player_gun.get("rounds", -1)) < 3 and not await _reload_wielded():
+		return   # (the off hand's 19 fires twice below)
+	if await _op_id(_live.range_spawn_item(g17, 1, _main.world.snapshot.player_pos), "Spawn glock_17") != "":
+		_check(false, "two guns: a Glock 17 at the feet")
+		return
+	if not await _wield("duty", "glock_17") or not await _reload_wielded() or not await _hold_off("carry pistol", "glock_19"):
+		return
+	var main_gun := func() -> int: return int(_main.world.snapshot.player_gun.get("rounds", -1))
+	var off_gun := func() -> int:
+		var o: Variant = _main.world.snapshot.get("player_offhand_gun")
+		return int((o as Dictionary).get("rounds", -1)) if o is Dictionary else -1
+	var target := _ahead(4, 0)
+	if _main.world.snapshot.creature_at(target) == null and not await _spawn_zombie(target):
+		return
+	await _face(target, CHEST_M)
+	var aiming := func() -> bool: return _main.request_ui.target_widget() != null
+	var m0: int = main_gun.call()
+	var o0: int = off_gun.call()
+	var other0: int = _main.aim_other_shots
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	await _until(aiming, ASK_TIMEOUT_MS, false)
+	var offered := _live.request.get("other") is Dictionary
+	await _shot("two_guns_aim")
+	await _mouse(MOUSE_BUTTON_LEFT, true)
+	await create_timer(0.4).timeout
+	await _mouse(MOUSE_BUTTON_RIGHT, false)   # the 17 fires; CDDA aims on with it (the zombie still in sight)
+	await _until(func() -> bool: return main_gun.call() < m0, OP_TIMEOUT_MS, false)
+	await create_timer(0.4).timeout
+	await _mouse(MOUSE_BUTTON_LEFT, false)    # the 19 fires from that aim
+	await _until(func() -> bool: return _main.aim_other_shots > other0 and off_gun.call() < o0, OP_TIMEOUT_MS, false)
+	var back := await _until(func() -> bool: return _in_loop() and not _main._aim_hold, OP_TIMEOUT_MS, false)
+	var stray := await _until(_main.request_ui.is_showing, 2000, false)
+	if stray:
+		root.push_input(_esc_key())
+	_check(offered and back and not stray and m0 - main_gun.call() == 1 and o0 - off_gun.call() == 1
+			and _main.aim_other_shots == other0 + 1,
+			("two guns: RMB and LMB held aim both (the request names the other gun: %s); RMB let go fires the "
+			+ "Glock 17 (%d -> %d), LMB let go then the off hand's 19 from the same aim (%d -> %d), nothing open after")
+			% [offered, m0, main_gun.call(), o0, off_gun.call()])
+	var o1: int = off_gun.call()
+	var m1: int = main_gun.call()
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	await _mouse(MOUSE_BUTTON_LEFT, true)
+	await _mouse(MOUSE_BUTTON_LEFT, false)
+	await _until(func() -> bool: return off_gun.call() < o1, OP_TIMEOUT_MS, false)
+	var back2 := await _until(func() -> bool: return _in_loop() and not _main._aim_hold, OP_TIMEOUT_MS, false)
+	var stray2 := await _until(_main.request_ui.is_showing, 2000, false)
+	if stray2:
+		root.push_input(_esc_key())
+	_check(back2 and not stray2 and o1 - off_gun.call() == 1 and main_gun.call() == m1
+			and _main.gun_bubble.text_of("left") != "",
+			"two guns: an LMB click fires the off hand's 19 alone (%d -> %d), the 17 untouched; its bubble shows \"%s\""
+			% [o1, off_gun.call(), _main.gun_bubble.text_of("left")])
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	_live.queue_action("fp3d_stow_off")
+	var stowed := func() -> bool: return off_gun.call() == -1 and _in_loop()
+	_check(await _until(stowed, OP_TIMEOUT_MS, true), "two guns: the 19 put away (the off hand free again)")
+
+
+## R with a gun wielded (CDDA's first magazine if it asks); true once it holds more rounds than before.
+func _reload_wielded() -> bool:
+	var gun := func() -> Dictionary: return _main.world.snapshot.player_gun
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var rounds1: int = gun.call().get("rounds", -1)
+	root.push_input(_key_of(&"cdda_reload"))
+	var asked_or_done := func() -> bool:
+		return (_main.request_ui.is_showing() and _main.request_ui.widget is ListRequestWidget) \
+				or gun.call().get("rounds", -1) != rounds1
+	await _until(asked_or_done, ASK_TIMEOUT_MS, false)
+	if _main.request_ui.is_showing() and _main.request_ui.widget is ListRequestWidget:
+		_answered = int(_live.request.get("id", 0))
+		root.push_input(_enter_key())
+	var more := func() -> bool: return int(gun.call().get("rounds", -1)) > rounds1 and _in_loop()
+	var ok := await _until(more, OP_TIMEOUT_MS, true)
+	_check(ok, "R: the wielded gun reloads (%d -> %d)" % [rounds1, gun.call().get("rounds", -1)])
+	return ok
+
+
+## fp3d_hold_off, then the item whose list name holds `name` (CDDA's list of one-handed items), Enter; true once the
+## snapshot has an off-hand gun.
+func _hold_off(name: String, itype: String) -> bool:
+	var held := func() -> bool:
+		var o: Variant = _main.world.snapshot.get("player_offhand_gun")
+		return o is Dictionary and int((o as Dictionary).get("type", 0)) == _cp.tables.index_of("itype", itype)
+	if held.call():
+		return true
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	_live.queue_action("fp3d_hold_off")
+	var asked := func() -> bool: return _main.request_ui.is_showing() and _main.request_ui.widget is ListRequestWidget
+	if not await _until(asked, ASK_TIMEOUT_MS, false):
+		_check(false, "H: CDDA asks what to hold in the off hand (%s)" % [_live.request])
+		return false
+	var w := _main.request_ui.widget as ListRequestWidget
+	var pick := ""
+	for it: Dictionary in w.items:
+		var n := str(it.get("plain", ""))
+		if pick.is_empty() and it.get("enabled", false) and n.to_lower().contains(name) \
+				and not n.to_lower().contains("magazine"):
+			pick = n
+	if pick.is_empty():
+		var seen := w.items.slice(0, 40).map(func(it: Dictionary) -> String:
+				return "%s%s" % [str(it.get("plain", "")).left(40), "" if it.get("enabled", false) else " (off)"])
+		_check(false, "H: the off-hand list has a %s (%d entries: %s)" % [name, w.items.size(), seen])
+		root.push_input(_esc_key())
+		return false
+	_answered = int(_live.request.get("id", 0))
+	w.set_filter(pick)
+	root.push_input(_enter_key())
+	var ok := await _until(held, OP_TIMEOUT_MS, true)
+	_check(ok, "H: \"%s\" held in the off hand" % pick)
+	await _until(_in_loop, ASK_TIMEOUT_MS, true)
+	return ok
+
+
+const RAPID_CLICKS := 3   # (the Glock may hold only 10 after R: the hand checks spend 3 + 2 x this at most;
+						# _gun_modes_live reloads it before it fires again)
 
 
 ## The gun's button (RMB) the `kind` way: "click" (down, up), "hold" (down till CDDA's AIM was answered, an LMB click,
@@ -317,7 +488,8 @@ func _gun_button(kind: String, shot: String) -> Dictionary:
 	await _until(func() -> bool: return spent.call() == _shots - shots0, 3000, false)
 	var real := DisplayServer.get_name() != "headless"
 	var captured := modes.all(func(m: int) -> bool: return m == Input.MOUSE_MODE_CAPTURED)
-	return {"ok": back and not stray and not panel and spent.call() == _shots - shots0 and (captured or not real),
+	var fired: int = 1 if kind == "enter" else _shots - shots0   # (Enter's FIRE is CDDA's own: no kick)
+	return {"ok": back and not stray and not panel and spent.call() == fired and (captured or not real),
 			"kicks": _shots - shots0, "rounds": [rounds0, gun.call().get("rounds", -1)], "lmb": lmb,
 			"steadied": _main.aim_steadies - steadies0, "refired": _main.aim_refires - refires0, "back": back,
 			"after": what, "modes": modes, "panel": panel}
