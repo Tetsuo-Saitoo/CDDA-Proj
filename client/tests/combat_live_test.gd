@@ -268,8 +268,12 @@ func _gun_modes_live() -> void:
 	var name := GunModes.name_of(modes, want)
 	await _mouse(MOUSE_BUTTON_MIDDLE, true)
 	await _mouse(MOUSE_BUTTON_MIDDLE, false)
-	var switched := await _until(func() -> bool:   # still aiming, the bubble names the new mode
-			return aiming.call() and _main._aim_hold and _main.gun_bubble.text_of("right") == name, OP_TIMEOUT_MS, false)
+	var seen := {}   # the request's gun_mode while aiming (absent from an older bridge)
+	var switched := await _until(func() -> bool:   # still aiming, the bubble names the new mode (so does the request,
+			# when it carries the gun's mode)
+			seen["mode"] = _live.request.get("gun_mode")
+			return aiming.call() and _main._aim_hold and _main.gun_bubble.text_of("right") == name \
+					and str(_live.request.get("gun_mode", want)) == want, OP_TIMEOUT_MS, false)
 	var rounds0: int = gun.call().get("rounds", -1)
 	await _mouse(MOUSE_BUTTON_RIGHT, false)
 	await _until(func() -> bool: return _in_loop() and not _main._aim_hold, OP_TIMEOUT_MS, false)
@@ -277,9 +281,9 @@ func _gun_modes_live() -> void:
 	var spent: int = rounds0 - int(gun.call().get("rounds", -1))
 	_check(want != "" and want != mode0 and switched and now_in and spent >= 1 and lit_text.contains("(%s)" % InputActions.key_of(&"gun_mode_pick"))
 			and _main.gun_bubble.text_of("right") == name and not _main.request_ui.is_showing(),
-			("modes: RMB held, the wheel highlights %s (bubble \"%s\"), MMB switches to it with no menu (%s), let go "
-			+ "fires in it (%d round(s), mode now %s: %s); the bubble then shows \"%s\" (a panel: %s)")
-			% [want, lit_text, switched, spent, gun.call().get("mode_id"), now_in, _main.gun_bubble.text_of("right"),
+			("modes: RMB held, the wheel highlights %s (bubble \"%s\"), MMB switches to it with no menu (%s, the "
+			+ "request's mode %s), let go fires in it (%d round(s), mode now %s: %s); the bubble then shows \"%s\" (a panel: %s)")
+			% [want, lit_text, switched, seen.get("mode"), spent, gun.call().get("mode_id"), now_in, _main.gun_bubble.text_of("right"),
 			_main.request_ui.is_showing()])
 	await _two_guns_live()
 
@@ -315,7 +319,9 @@ func _two_guns_live() -> void:
 	await _until(_in_loop, ASK_TIMEOUT_MS, false)
 	await _mouse(MOUSE_BUTTON_RIGHT, true)
 	await _until(aiming, ASK_TIMEOUT_MS, false)
-	var offered := _live.request.get("other") is Dictionary
+	var other: Variant = _live.request.get("other")
+	var offered: bool = other is Dictionary and str(_live.request.get("gun_mode", "DEFAULT")) == "DEFAULT" \
+			and str((other as Dictionary).get("gun_mode", "DEFAULT")) == "DEFAULT"   # (both pistols semi-auto)
 	await _shot("two_guns_aim")
 	await _mouse(MOUSE_BUTTON_LEFT, true)
 	await create_timer(0.4).timeout
