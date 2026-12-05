@@ -308,6 +308,14 @@ func _two_guns_live() -> void:
 	var off_gun := func() -> int:
 		var o: Variant = _main.world.snapshot.get("player_offhand_gun")
 		return int((o as Dictionary).get("rounds", -1)) if o is Dictionary else -1
+	var off_vm: WeaponViewmodel = _main.off_viewmodel
+	var vm: WeaponViewmodel = _main.viewmodel
+	var drawn := await _until(func() -> bool: return off_vm.shape == "pistol" and off_vm.is_visible_in_tree(),
+			OP_TIMEOUT_MS, false)
+	_check(drawn and vm.shape == "pistol" and signf(off_vm.rest().x) == -signf(vm.rest().x),
+			"two guns: the off hand's 19 drawn in first person on the other side (%s, %s at %.2f; the 17 at %.2f)"
+			% [drawn, off_vm.shape, off_vm.rest().x, vm.rest().x])
+	await _shot("two_guns_held")   # (--shots: both pistols, one each side)
 	var target := _ahead(4, 0)
 	if _main.world.snapshot.creature_at(target) == null and not await _spawn_zombie(target):
 		return
@@ -316,6 +324,7 @@ func _two_guns_live() -> void:
 	var m0: int = main_gun.call()
 	var o0: int = off_gun.call()
 	var other0: int = _main.aim_other_shots
+	var k0 := [vm.kicks, off_vm.kicks]
 	await _until(_in_loop, ASK_TIMEOUT_MS, false)
 	await _mouse(MOUSE_BUTTON_RIGHT, true)
 	await _until(aiming, ASK_TIMEOUT_MS, false)
@@ -339,8 +348,12 @@ func _two_guns_live() -> void:
 			("two guns: RMB and LMB held aim both (the request names the other gun: %s); RMB let go fires the "
 			+ "Glock 17 (%d -> %d), LMB let go then the off hand's 19 from the same aim (%d -> %d), nothing open after")
 			% [offered, m0, main_gun.call(), o0, off_gun.call()])
+	_check(vm.kicks > k0[0] and off_vm.kicks == k0[1] + 1,
+			"two guns: each shot kicks its own gun in first person (the 17 %d -> %d, the 19 %d -> %d)"
+			% [k0[0], vm.kicks, k0[1], off_vm.kicks])
 	var o1: int = off_gun.call()
 	var m1: int = main_gun.call()
+	var k1 := [vm.kicks, off_vm.kicks]
 	await _until(_in_loop, ASK_TIMEOUT_MS, false)
 	await _mouse(MOUSE_BUTTON_LEFT, true)
 	await _mouse(MOUSE_BUTTON_LEFT, false)
@@ -353,10 +366,14 @@ func _two_guns_live() -> void:
 			and _main.gun_bubble.text_of("left") != "",
 			"two guns: an LMB click fires the off hand's 19 alone (%d -> %d), the 17 untouched; its bubble shows \"%s\""
 			% [o1, off_gun.call(), _main.gun_bubble.text_of("left")])
+	_check(vm.kicks == k1[0] and off_vm.kicks == k1[1] + 1,
+			"two guns: the LMB shot kicks the 19 only (the 17 %d -> %d, the 19 %d -> %d)" % [k1[0], vm.kicks, k1[1], off_vm.kicks])
 	await _until(_in_loop, ASK_TIMEOUT_MS, false)
 	_live.queue_action("fp3d_stow_off")
 	var stowed := func() -> bool: return off_gun.call() == -1 and _in_loop()
 	_check(await _until(stowed, OP_TIMEOUT_MS, true), "two guns: the 19 put away (the off hand free again)")
+	await process_frame
+	_check(off_vm.shape == "", "two guns: the off hand's gun no longer drawn (%s)" % off_vm.shape)
 
 
 ## R with a gun wielded (CDDA's first magazine if it asks); true once it holds more rounds than before.

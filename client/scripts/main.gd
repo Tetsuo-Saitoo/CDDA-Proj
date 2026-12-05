@@ -134,6 +134,7 @@ var strain_cue: StrainCue         # the player's pain and low stamina at the vie
 var text_dock: TextKeysDock       # the on-screen keyboard for the focused text field (pad Y; the VR panel)
 var _test_args_done := false      # --test / --cheats are applied once, when the game first runs
 var viewmodel: WeaponViewmodel    # the wielded weapon, low right of the first-person view
+var off_viewmodel: WeaponViewmodel   # the off hand's gun, low on the other side (flat screen only, like viewmodel)
 var creature_view: CreatureView   # placeholder figures for NPCs and monsters (C4)
 var item_looks: ItemLookView       # frost, heat, spoilage and liquid level on items lying near the player
 var player_body: PlayerBody       # the player's own body and clothes (all views; head hidden in first person/VR)
@@ -396,6 +397,13 @@ func _ready() -> void:
 	fp.add_child(viewmodel)
 	aim.shot_went.connect(viewmodel.kick)   # a round CDDA fired: recoil and muzzle flash
 	aim.hits.misfired.connect(viewmodel.click)   # a trigger pull with no round: a dry click
+	off_viewmodel = WeaponViewmodel.new()   # the off hand's gun (Snapshot.player_offhand_gun), on the other side
+	off_viewmodel.name = "OffViewmodel"
+	off_viewmodel.off_hand = true
+	off_viewmodel.flashes = hud_settings.weather_flash
+	off_viewmodel.left_handed = hud_settings.left_handed()
+	fp.add_child(off_viewmodel)
+	aim.off_shot_went.connect(off_viewmodel.kick)   # an answer fired it (FIRE aiming it, FIRE_OTHER): its own kick
 	aim.hits.player_hurt.connect(hurt_cue.hurt)   # damage to the player: a red edge, fading
 	_set_view(start_view(_args, hud_settings.view))
 	_boot_log("client set up")
@@ -1341,6 +1349,7 @@ func _on_live_request(req: Dictionary) -> void:
 
 func _on_request_answered(a: Dictionary) -> void:
 	var act: Variant = a.get("action")
+	aim.on_answer(a)   # a shot of a gun CDDA flies none for (the off hand's, FIRE_OTHER): its viewmodel kicks
 	if act == "FIRE_OTHER":
 		_aim_other_done = true   # the other gun fired (its let go, or a key): not again from that press
 	if _aim_hold and not _aim_shot and act is String and act != "" and not act in AIM_KEEPS:
@@ -2027,9 +2036,15 @@ func _update_aim() -> void:
 	aim.gaze_throw = hud_settings.eye_on("throw_look")   # F1 > Eye tracking; off with the tracker switch (opt-in)
 	aim.update(get_viewport().get_camera_3d(), Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 	var t := request_ui.target_widget()
-	viewmodel.aimed = t != null and TargetRequestWidget.is_attack_mode(t.mode)
-	viewmodel.sway_arcmin = aim.shown_dispersion
+	var attack := t != null and TargetRequestWidget.is_attack_mode(t.mode)
+	var off_aims := attack and aim.aimed_hand == "off"   # the request aims the off hand's gun: it comes up instead
+	viewmodel.aimed = attack and not off_aims
+	viewmodel.sway_arcmin = 0.0 if off_aims else aim.shown_dispersion
 	viewmodel.visible = _fp_active() and view_mode == "first" and not vise_bench.clamped()   # V2: the gun is in the vise
+	off_viewmodel.aimed = off_aims
+	off_viewmodel.sway_arcmin = aim.shown_dispersion if off_aims else 0.0
+	off_viewmodel.visible = _fp_active() and view_mode == "first"
+	off_viewmodel.show_gun(world.snapshot.player_offhand_gun if world.snapshot != null else {}, world.tables)
 	viewmodel.set_item(world.snapshot.player_wielded if world.snapshot != null else 0, world.tables)
 	viewmodel.set_dirt(int(world.snapshot.player_gun.get("dirt", -1)) if world.snapshot != null else -1)
 	viewmodel.set_faults(world.snapshot.player_gun.get("faults", []) if world.snapshot != null else [])
@@ -2547,11 +2562,12 @@ func _setup_hud() -> void:
 		strain_cue.enabled = hud_settings.hurt_cues
 		weather.flash_enabled = hud_settings.weather_flash
 		weather.quality = hud_settings.weather_quality
-		if viewmodel != null:
-			viewmodel.flashes = hud_settings.weather_flash
+		for vm: WeaponViewmodel in [viewmodel, off_viewmodel]:
+			if vm != null:
+				vm.flashes = hud_settings.weather_flash
+				vm.left_handed = hud_settings.left_handed()
 		if vr != null:
 			vr.gun.flashes = hud_settings.weather_flash
-			viewmodel.left_handed = hud_settings.left_handed()
 		if hands_panel != null:
 			hands_panel.left_handed = hud_settings.left_handed()
 		if _driving and vr == null and view_mode != hud_settings.drive:   # F1's driving view, picked while driving

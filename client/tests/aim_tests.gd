@@ -119,6 +119,7 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	_test_gun_state(d, tables)
 	_test_corpses(root, world, d, tables)
 	_test_explosions(root, world, tables, me)
+	_test_offhand_gun(root, aim, tables)
 	aim.crosshair.free()
 	for n: Node in [cam, aim, ui, world]:
 		n.free()
@@ -1958,6 +1959,70 @@ func _test_viewmodel_mods(root: Node, tables: IdTables) -> void:
 	_check.call(rifle > 0 and knife > 0 and bare and muzzle_only and two and over and raised and kept and melee
 			and back and gone, "viewmodel mods: boxes at slots, a sight raises the aim (%s %s %s %s %s %s %s %s %s %s)"
 			% [bare, muzzle_only, two, over, p, raised, kept, melee, back, gone])
+	vm.free()
+
+
+## The off hand's gun on the flat screen (main.gd's off_viewmodel): drawn on the other side from the main hand's,
+## from Snapshot.player_offhand_gun with the same shape rules, junk drawing nothing; and its own kick: the answer that
+## fires it (FIRE aiming it, FIRE_OTHER with it as the other gun) gives off_shot_went, never the main gun's kick.
+func _test_offhand_gun(root: Node, aim: AimController, tables: IdTables) -> void:
+	var g19 := tables.index_of("itype", "glock_19")
+	var rifle := tables.index_of("itype", "remington_870")
+	var vm := WeaponViewmodel.new()
+	vm.off_hand = true
+	root.add_child(vm)
+	var right_handed_left := vm.position.is_equal_approx(Vector3(-WeaponViewmodel.REST.x, WeaponViewmodel.REST.y,
+			WeaponViewmodel.REST.z))
+	vm.left_handed = true
+	var left_handed_right := vm.position.is_equal_approx(WeaponViewmodel.REST)
+	vm.left_handed = false
+	vm.show_gun({"type": g19, "dirt": 4000, "faults": ["fault_stovepipe"], "suppressed": true}, tables)
+	var pistol: bool = vm.shape == "pistol" and vm.get_child_count() >= 1 and vm.dirt == 4000 \
+			and vm.jam == "fault_stovepipe" and vm.suppressed
+	vm.show_gun({"type": rifle}, tables)
+	var long := vm.shape == "long" and vm.jam == "" and not vm.suppressed and vm.dirt == -1
+	var junk_ok := true
+	for junk: Variant in [{}, null, "glock_19", [g19], {"type": -4}, {"type": "glock_19"}, {"type": 1.5}]:
+		vm.show_gun(junk, tables)
+		junk_ok = junk_ok and vm.shape == ""
+	_check.call(g19 > 0 and rifle > 0 and right_handed_left and left_handed_right and pistol and long and junk_ok,
+			"off-hand gun: rests on the other side (%s, %s), its shape, grime, jam and suppressor from the snapshot "
+			% [right_handed_left, left_handed_right] + "(pistol %s, rifle %s), junk shows nothing (%s)" % [pistol, long, junk_ok])
+
+	var main_kicks := [0]
+	var off_kicks := [0]
+	var count_main := func() -> void: main_kicks[0] += 1
+	var count_off := func() -> void: off_kicks[0] += 1
+	aim.shot_went.connect(count_main)
+	aim.off_shot_went.connect(count_off)
+	var both := {"kind": "target", "mode": "fire", "hand": "main", "other": {"hand": "off", "gun_mode": "DEFAULT"}}
+	aim.on_request(both)
+	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE"})   # the main gun: its shot requests kick it, not this
+	var after_main := [main_kicks[0], off_kicks[0]]
+	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE_OTHER"})   # the off hand's 19 from the 17's aim
+	var after_other := [main_kicks[0], off_kicks[0]]
+	aim.on_request({"kind": "target", "mode": "fire", "hand": "off"})   # the off hand's gun aimed alone (LMB)
+	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE"})
+	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE_OTHER"})   # no other gun named: nothing
+	aim.on_answer({"cancel": true})
+	aim.on_answer({"pos": Vector3i.ZERO, "action": 5})
+	var after_off := [main_kicks[0], off_kicks[0]]
+	aim.on_request({"kind": "target", "mode": "fire", "hand": "off", "other": {"hand": "main"}})
+	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE_OTHER"})   # the main gun from the off hand's aim
+	var main_other := [main_kicks[0], off_kicks[0]]
+	aim.on_request({"kind": "target", "mode": "fire", "hand": "off", "other": {"hand": "off"}})   # junk: one hand twice
+	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE_OTHER"})
+	aim.on_request({"kind": "target", "mode": "fire", "hand": "left", "other": "off"})   # junk hands
+	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE"})
+	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE_OTHER"})
+	var junk := [main_kicks[0], off_kicks[0]]
+	_check.call(after_main == [0, 0] and after_other == [0, 1] and after_off == [0, 2] and main_other == [1, 2]
+			and junk == [1, 2] and aim.aimed_hand == "" and aim.other_hand == "",
+			"off-hand gun: FIRE_OTHER and FIRE on its own aim kick it, never the main gun; FIRE_OTHER from its aim "
+			+ "kicks the main one; junk hands nothing (%s %s %s %s %s)" % [after_main, after_other, after_off, main_other, junk])
+	aim.on_request({"kind": "target", "mode": "fire"})   # as before: no hands
+	aim.shot_went.disconnect(count_main)
+	aim.off_shot_went.disconnect(count_off)
 	vm.free()
 
 
