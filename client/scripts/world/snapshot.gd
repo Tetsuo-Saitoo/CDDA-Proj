@@ -61,6 +61,9 @@ const MAX_DIRT := 10000                   # a gun's fouling, as wielded_gun.dirt
 const MAX_GUN_MODS := 16                  # wielded_gun.mods: the gunmods installed (gun modification)
 const MAX_GUN_FITS := 32                  # wielded_gun.fits: carried gunmods judged against the gun
 const MAX_GUN_SLOTS := 16                 # wielded_gun.slots: its mod locations as it is now
+const MAX_GUN_MODES := 16                 # wielded_gun.modes / offhand_gun.modes: CDDA's fire modes (2026-12-01)
+const MAX_GUN_MODE_ID := 64               # a mode id: printable ASCII (a gunmod's: its location, a space, its mode)
+const MAX_GUN_MODE_NAME := 64             # a mode's name, plain_text
 const MAX_FIT_REASON := 80                # a fit's reason (plain_text)
 const MAX_POCKET := 255
 const CARRIED_WORN := 1
@@ -181,7 +184,9 @@ var player_vehicle_state := {}
 const MAX_VEHICLE_STATE_KEYS := 32
 var player_wielded := 0                    # itype index of what the player holds, 0 for nothing
 var player_gun := {}                       # player.wielded_gun: {type, dirt, faults, rounds, suppressed; mods, fits,
-                                           # slots only when sent}, {} for none
+                                           # slots, modes + mode_id only when sent}, {} for none
+var player_offhand_gun := {}               # player.offhand_gun (2026-12-01): the off-hand item when it is a gun, as
+                                           # player_gun (no fits); {} for none
 var player_parts: Array[BodyPart] = []     # the player's main body parts (hp, wounds), snapshot order
 var player_worn: Array[Worn] = []          # what the player wears, inner to outer
 var carried := PackedInt64Array()          # CARRIED_STRIDE ints per carried item, depth first
@@ -490,6 +495,9 @@ func _read_player(v: Variant) -> void:
 	var g: Variant = (v as Dictionary).get("wielded_gun")
 	if g != null:
 		player_gun = _read_gun(g)
+	var og: Variant = (v as Dictionary).get("offhand_gun")
+	if og != null:
+		player_offhand_gun = _read_gun(og, "player.offhand_gun")
 	_read_body((v as Dictionary))
 	_read_needs((v as Dictionary))
 	_read_worn((v as Dictionary).get("worn"))
@@ -676,32 +684,33 @@ static func slots_from(v: Variant) -> Array[Dictionary]:
 	return out
 
 
-## player.wielded_gun: {type (itype index), dirt (0..10000, -1 absent), faults (fault ids), rounds (-1 absent),
-## suppressed (a gunmod quiets it; only a JSON true counts)}.
-func _read_gun(v: Variant) -> Dictionary:
+## player.wielded_gun (or `label`, player.offhand_gun): {type (itype index), dirt (0..10000, -1 absent), faults (fault
+## ids), rounds (-1 absent), suppressed (a gunmod quiets it; only a JSON true counts)}; modes and mode_id when sent
+## (modes_from).
+func _read_gun(v: Variant, label := "player.wielded_gun") -> Dictionary:
 	const MAX_FAULTS := 16
 	const MAX_FAULT_LEN := 64
 	if not is_valid():
 		return {}
 	if not v is Dictionary:
-		_fail("player.wielded_gun is not an object")
+		_fail("%s is not an object" % label)
 		return {}
 	var d: Dictionary = v
 	var gun := {
-		"type": _int(d.get("type", 0), 0, MAX_ID, "player.wielded_gun.type"),
-		"dirt": _int(d["dirt"], 0, 10000, "player.wielded_gun.dirt") if d.has("dirt") else -1,
-		"rounds": _int(d["rounds"], 0, 100000, "player.wielded_gun.rounds") if d.has("rounds") else -1,
+		"type": _int(d.get("type", 0), 0, MAX_ID, label + ".type"),
+		"dirt": _int(d["dirt"], 0, 10000, label + ".dirt") if d.has("dirt") else -1,
+		"rounds": _int(d["rounds"], 0, 100000, label + ".rounds") if d.has("rounds") else -1,
 		"suppressed": d.get("suppressed") is bool and d["suppressed"],
 	}
 	var f: Variant = d.get("faults", [])
 	if not f is Array or (f as Array).size() > MAX_FAULTS:
-		_fail("player.wielded_gun.faults: expected a list of at most %d" % MAX_FAULTS)
+		_fail("%s.faults: expected a list of at most %d" % [label, MAX_FAULTS])
 		return {}
 	var faults: Array[String] = []
 	for i in (f as Array).size():
 		var s: Variant = f[i]
 		if not s is String or (s as String).length() > MAX_FAULT_LEN:
-			_fail("player.wielded_gun.faults[%d]: expected a string of at most %d characters" % [i, MAX_FAULT_LEN])
+			_fail("%s.faults[%d]: expected a string of at most %d characters" % [label, i, MAX_FAULT_LEN])
 			return {}
 		faults.append(s)
 	gun["faults"] = faults
@@ -711,7 +720,53 @@ func _read_gun(v: Variant) -> Dictionary:
 		gun["fits"] = fits_from(d["fits"])
 	if d.has("slots"):
 		gun["slots"] = slots_from(d["slots"])
+	if d.has("modes"):   # fire modes: cleaned, never fail the snapshot
+		var m := modes_from(d["modes"], d.get("mode"))
+		gun["modes"] = m["modes"]
+		gun["mode_id"] = m["mode_id"]
 	return gun if is_valid() else {}
+
+
+## A gun's fire modes, cleaned: [[id, name, shots 0..100000, flags 0..255], ...] -> {modes: [{id, name (plain_text,
+## MAX_GUN_MODE_NAME), shots, flags}], mode_id: the id of the row `mode` (an index into the list sent) names, "" when
+## that row isn't kept or `mode` isn't one}. The first MAX_GUN_MODES rows looked at; a bad or repeated id left out.
+static func modes_from(v: Variant, mode: Variant) -> Dictionary:
+	var out: Array[Dictionary] = []
+	var kept := {}   # row index -> its id
+	if v is Array:
+		var rows := (v as Array).slice(0, MAX_GUN_MODES)
+		var seen := {}
+		for i in rows.size():
+			if not rows[i] is Array or (rows[i] as Array).size() < 4:
+				continue
+			var a: Array = rows[i]
+			var shots: Variant = _whole(a[2], 0, 100000)
+			var flags: Variant = _whole(a[3], 0, 255)
+			if not is_mode_id(a[0]) or shots == null or flags == null or seen.has(a[0]):
+				continue
+			seen[a[0]] = true
+			kept[i] = a[0]
+			out.append({"id": a[0], "name": plain_text(a[1], MAX_GUN_MODE_NAME), "shots": shots, "flags": flags})
+	var at: Variant = _whole(mode, 0, MAX_GUN_MODES - 1)
+	return {"modes": out, "mode_id": str(kept.get(at, "")) if at != null else ""}
+
+
+## A fire mode id: 1..MAX_GUN_MODE_ID characters of printable ASCII (single spaces between words allowed, as in a
+## gunmod's "underbarrel DEFAULT", never at either end or doubled: two ids never differ only by spacing; no control
+## characters).
+static func is_mode_id(v: Variant) -> bool:
+	if not v is String or (v as String).is_empty() or (v as String).length() > MAX_GUN_MODE_ID:
+		return false
+	var s: String = v
+	if s.begins_with(" ") or s.ends_with(" ") or s.contains("  "):
+		return false
+	var b := (v as String).to_utf8_buffer()
+	if b.size() != (v as String).length():
+		return false
+	for c in b:
+		if c < 0x20 or c > 0x7e:
+			return false
+	return true
 
 
 ## Stamina and needs for the HUD: optional; numbers out of range are clamped, anything else rejects.

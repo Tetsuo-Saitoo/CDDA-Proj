@@ -2040,6 +2040,57 @@ func _test_gun_state(d: Dictionary, tables: IdTables) -> void:
 	var ok64: Snapshot = snap_with.call({"type": gi, "faults": ["f".repeat(64)]})
 	_check.call(passed.is_empty() and ok16.is_valid() and ok64.is_valid(),
 			"gun state: non-objects, bad types, out-of-range values, too many or too long faults fail the snapshot (%s)" % [passed])
+	_test_gun_modes(dd, gi, snap_with)
+
+
+## Fire modes (slice 3, part 2): wielded_gun / offhand_gun `modes` + `mode`, cleaned; never a failed snapshot for them.
+func _test_gun_modes(dd: Dictionary, gi: int, snap_with: Callable) -> void:
+	var rows := [["DEFAULT", "semi-auto", 1, 0], ["AUTO", "<color_red>auto</color>", 4, 0],
+			["underbarrel DEFAULT", "shotgun", 1, 0], ["REACH", "bayonet", 1, 1]]
+	var s: Snapshot = snap_with.call({"type": gi, "modes": rows, "mode": 1})
+	_check.call(s.is_valid() and s.player_gun["mode_id"] == "AUTO" and s.player_gun["modes"].size() == 4
+			and s.player_gun["modes"][1] == {"id": "AUTO", "name": "auto", "shots": 4, "flags": 0}
+			and s.player_gun["modes"][2]["id"] == "underbarrel DEFAULT",
+			"gun modes: rows and the current one read, colour tags gone (%s)" % [s.player_gun.get("modes")])
+	var bad_rows := [["", "x", 1, 0], ["A\nB", "x", 1, 0], ["AUTOé", "x", 1, 0], ["x".repeat(65), "x", 1, 0],
+			[7, "x", 1, 0], ["NAN", "x", NAN, 0], ["BIG", "x", 1e12, 0], ["NEG", "x", -1, 0], ["FL", "x", 1, 256],
+			["SHORT", "x", 1], "row", ["DEFAULT", "again", 1, 0], [" LEAD", "x", 1, 0], ["TRAIL ", "x", 1, 0],
+			["CTRL", "a\u0007b\tc", 2, 0]]   # 16 rows: all looked at
+	var dirty: Snapshot = snap_with.call({"type": gi, "modes": [rows[0]] + bad_rows, "mode": 12})
+	var ids := (dirty.player_gun.get("modes", []) as Array).map(func(m: Dictionary) -> String: return m["id"])
+	var ctrl_name: String = dirty.player_gun["modes"][-1]["name"] if dirty.is_valid() else "?"
+	_check.call(dirty.is_valid() and ids == ["DEFAULT", "CTRL"] and ctrl_name == "abc" and dirty.player_gun["mode_id"] == "",
+			"gun modes: bad ids (empty, newline, non-ASCII, 65 long, not text, a space at an end), NaN / 1e12 / -1 shots, flags 256, short or "
+			+ "repeated rows dropped; control characters out of a name; a mode on a dropped row is \"\" (%s %s)"
+			% [ids, ctrl_name])
+	var many := []
+	for i in 20:
+		many.append(["M%d" % i, "m", 1, 0])
+	var big: Snapshot = snap_with.call({"type": gi, "modes": many, "mode": 15})
+	var past: Snapshot = snap_with.call({"type": gi, "modes": many, "mode": 16})
+	var modes_of := func(m: Variant) -> String:
+		var x: Snapshot = snap_with.call({"type": gi, "modes": rows, "mode": m})
+		return x.player_gun["mode_id"] if x.is_valid() else "invalid"
+	var odd := [modes_of.call("1"), modes_of.call(-1), modes_of.call(1.5), modes_of.call(null), modes_of.call(4),
+			modes_of.call(1.0)]
+	var junk: Snapshot = snap_with.call({"type": gi, "modes": "auto", "mode": 0})
+	_check.call(big.player_gun["modes"].size() == 16 and big.player_gun["mode_id"] == "M15" and past.player_gun["mode_id"] == ""
+			and odd == ["", "", "", "", "", "AUTO"] and junk.is_valid() and junk.player_gun["modes"] == []
+			and not snap_with.call({"type": gi}).player_gun.has("modes"),
+			"gun modes: 20 rows: the first 16; a mode as text, -1, 1.5, null or past the rows gives \"\"; not a list: none; "
+			+ "none sent: no modes key (%s)" % [odd])
+	dd["player"]["wielded_gun"] = {"type": gi}
+	dd["player"]["offhand_gun"] = {"type": gi, "rounds": 3, "modes": rows, "mode": 0}
+	var two := Snapshot.from_data(dd)
+	dd["player"]["offhand_gun"] = {"type": "x"}
+	var broken := Snapshot.from_data(dd)
+	dd["player"].erase("offhand_gun")
+	var one := Snapshot.from_data(dd)
+	_check.call(two.is_valid() and two.player_offhand_gun["rounds"] == 3 and two.player_offhand_gun["mode_id"] == "DEFAULT"
+			and not broken.is_valid() and broken.error.contains("player.offhand_gun") and one.is_valid()
+			and one.player_offhand_gun == {},
+			"gun modes: the off-hand gun reads like the wielded one, fails the snapshot as it does (%s), absent is {}"
+			% [broken.error])
 
 
 static func _strings(n: int) -> Array:

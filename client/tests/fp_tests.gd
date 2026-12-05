@@ -420,10 +420,14 @@ func _test_cdda_keys() -> void:
 	# Walking, steps, hands and CDDA actions are all read in a live game: no default key may be shared.
 	var seen := {}
 	var clash := PackedStringArray()
+	# the wheel and MMB pick a fire mode only while a gun's button aims (GunModes): those keys alone may be shared
+	var aiming_only := {&"gun_mode_next": "mouse:5", &"gun_mode_prev": "mouse:4", &"gun_mode_pick": "mouse:3"}
 	for a: Array in InputActions.ACTIONS:
 		if a[0] in [&"move_fast", &"fly_up", &"hand_left", &"hand_right"]:
 			continue   # by view: fly_up outside (its Space is the cursor key in first person: CursorMode); the hands in first person (their LMB / RMB are click / look elsewhere: HandButtons)
 		for t: String in a[3]:
+			if aiming_only.get(a[0], "") == t:
+				continue
 			if seen.has(t):
 				clash.append("%s: %s and %s" % [t, seen[t], a[0]])
 			seen[t] = a[0]
