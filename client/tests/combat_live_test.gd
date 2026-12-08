@@ -211,6 +211,9 @@ func _hand_gun_live() -> void:
 	_check(held["ok"] and held["kicks"] == 1 and held["steadied"] > 0 and held["lmb"] == 0,
 			("hands: RMB held aims (CDDA's AIM %d time(s)), an LMB click meanwhile fires nothing, letting go fires one "
 			+ "round, nothing open after (%s)") % [held["steadied"], held])
+	_check(held["pose"]["up"] > 0 and held["pose"]["down"] == 0 and held["steadied"] >= 2,
+			("hands: RMB held, the gun comes up into its aim pose and stays there through CDDA's %d AIM steps till let "
+			+ "go (frames up %d, down %d)") % [held["steadied"], held["pose"]["up"], held["pose"]["down"]])
 	var enter := await _gun_button("enter", "")
 	_check(enter["ok"] and enter["kicks"] == 0,
 			"hands: RMB held, Enter fires the hidden aiming: one round, letting go after fires no second (%s)" % [enter])
@@ -452,12 +455,21 @@ func _gun_button(kind: String, shot: String) -> Dictionary:
 	var modes := [Input.mouse_mode]
 	var lmb := 0
 	var panel := false   # CDDA's aiming panel drawn while the button aims (the user: only the crosshair)
+	# held: each frame from the gun's first coming up till RMB is let go, is it in its aim pose? (it once flickered
+	# down between CDDA's target requests, one per AIM step: the user, 2026-12-07)
+	var pose := {"up": 0, "down": 0}
+	var watch := func() -> void:
+		if _main.viewmodel.aimed:
+			pose["up"] += 1
+		elif pose["up"] > 0:
+			pose["down"] += 1
 	match kind:
 		"click":
 			await _mouse(MOUSE_BUTTON_RIGHT, true)
 			await _mouse(MOUSE_BUTTON_RIGHT, false)
 			await _until(func() -> bool: return _shots > shots0, OP_TIMEOUT_MS, false)
 		"hold":
+			process_frame.connect(watch)
 			await _mouse(MOUSE_BUTTON_RIGHT, true)
 			await _until(func() -> bool: return aiming.call() and _main.aim_steadies > steadies0, OP_TIMEOUT_MS, false)
 			modes.append(Input.mouse_mode)
@@ -468,6 +480,7 @@ func _gun_button(kind: String, shot: String) -> Dictionary:
 			await _mouse(MOUSE_BUTTON_LEFT, false)
 			await create_timer(1.0).timeout
 			lmb = _shots - shots0
+			process_frame.disconnect(watch)
 			await _mouse(MOUSE_BUTTON_RIGHT, false)
 			await _until(func() -> bool: return _shots > shots0 + lmb, OP_TIMEOUT_MS, false)
 		"esc":
@@ -515,7 +528,7 @@ func _gun_button(kind: String, shot: String) -> Dictionary:
 	return {"ok": back and not stray and not panel and spent.call() == fired and (captured or not real),
 			"kicks": _shots - shots0, "rounds": [rounds0, gun.call().get("rounds", -1)], "lmb": lmb,
 			"steadied": _main.aim_steadies - steadies0, "refired": _main.aim_refires - refires0, "back": back,
-			"after": what, "modes": modes, "panel": panel}
+			"after": what, "modes": modes, "panel": panel, "pose": pose}
 
 
 ## Teleports the player onto free floor beside the foot of the hub's stairs down (the basement: nothing in sight);
@@ -726,9 +739,11 @@ func _hand_door_live() -> void:
 	var fp: FirstPersonCamera = _main.fp
 	var real := DisplayServer.get_name() != "headless"
 	var view := func() -> Vector2: return Vector2(fp.yaw, fp.pitch)
+	var off_default := not _main.hud_settings.drag_turns_view   # (the user's pick, 2026-12-07)
+	_main.key_menu.set_option(&"drag_turns_view", true)   # on: the first push turns the view too
 	var hold_on: bool = fp.hold_look.is_valid() and fp.hold_look.call()
 	var v0: Vector2 = view.call()
-	await _motion(Vector2(0, -40.0))   # F1's drag view on (the default): the first push turns the view too
+	await _motion(Vector2(0, -40.0))
 	flick = maxf(flick, _main.grab.flick_speed(Time.get_ticks_msec(), carry))
 	var turned_on: bool = view.call() != v0
 	_main.key_menu.set_option(&"drag_turns_view", false)   # off: the rest of the drag holds the view still
@@ -749,12 +764,12 @@ func _hand_door_live() -> void:
 	var v2: Vector2 = view.call()
 	await _motion(Vector2(12, 0))
 	var turned_after: bool = view.call() != v2 and _main.grab.holds(HandButtons.LEFT)
-	_main.key_menu.set_option(&"drag_turns_view", true)
-	_check(not hold_on and (turned_on or not real) and hold_off and (still or not real) and not hold_after
-			and (turned_after or not real) and _main.hud_settings.drag_turns_view,
-			("hands 2b: F1's \"Dragging a door turns the view\": on, a push turns the view (%s, hold %s); off, the view holds "
+	_main.key_menu.set_option(&"drag_turns_view", false)   # back to the default
+	_check(off_default and not hold_on and (turned_on or not real) and hold_off and (still or not real) and not hold_after
+			and (turned_after or not real) and not _main.hud_settings.drag_turns_view,
+			("hands 2b: F1's \"Dragging a door turns the view\" (off by default: %s): on, a push turns the view (%s, hold %s); off, the view holds "
 			+ "still while the door opens (%s, hold %s); RMB let go, the mouse turns it again with the rock carried (%s, "
-			+ "hold %s); back on%s") % [turned_on, hold_on, still, hold_off, turned_after, hold_after,
+			+ "hold %s); back off%s") % [off_default, turned_on, hold_on, still, hold_off, turned_after, hold_after,
 			"" if real else " (headless: no captured mouse, so the turns aren't seen; the holds are)"])
 	var spot: Vector3i = spots[1]
 	await _face_point(_main.world.coords.ms_center_to_world(spot))

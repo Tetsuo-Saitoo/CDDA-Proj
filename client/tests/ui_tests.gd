@@ -1723,24 +1723,32 @@ func _test_cursor_mode() -> void:
 			+ "(%s %s %s %s)" % [why, back.cursor_toggle, bad.cursor_toggle, row])
 	var dpath := preload("res://tests/test_dir.gd").path("hud_drag_view.cfg")
 	var dhs := HudSettings.new()
-	var on_first := dhs.drag_turns_view
+	var doff_first := not dhs.drag_turns_view
+	var dfresh := HudSettings.new()
+	_write_text(dpath, "[controls]\ncursor_toggle=false\n")
+	dfresh.load_file(dpath)   # a file without the key: the default
 	var dmenu := KeyMenu.new()
 	dmenu.add_hud_settings(dhs, dpath)
-	var shown_on := dmenu.drag_view_check.button_pressed
-	dmenu.drag_view_check.button_pressed = false   # the F1 box, as a click
+	var shown_off := not dmenu.drag_view_check.button_pressed
+	dmenu.drag_view_check.button_pressed = true   # the F1 box, as a click
 	var dback := HudSettings.new()
 	var dwhy := dback.load_file(dpath)
-	dmenu.set_option(&"drag_turns_view", 1)   # not a bool: nothing set (an int would pass for true)
-	var dkept := not dhs.drag_turns_view
+	dmenu.set_option(&"drag_turns_view", 0)   # not a bool: nothing set (an int would pass for false)
+	var dkept := dhs.drag_turns_view
 	dmenu.free()
 	var dtext := FileAccess.get_file_as_string(dpath)
-	_write_text(dpath, "[controls]\ndrag_turns_view=0\n")
+	_write_text(dpath, "[controls]\ndrag_turns_view=1\ndrag_view_v=2\n")
 	var dbad := HudSettings.new()
 	dbad.load_file(dpath)
-	_check.call(on_first and shown_on and dwhy == "" and not dback.drag_turns_view and dkept
-			and dtext.contains("[controls]") and dtext.contains("drag_turns_view=false") and dbad.drag_turns_view,
-			"drag view: on by default (F1's box shows it); the box saves [controls] drag_turns_view=false; only a "
-			+ "bool sets it (%s %s %s)" % [dwhy, dback.drag_turns_view, dbad.drag_turns_view])
+	_write_text(dpath, "[controls]\ndrag_turns_view=true\n")   # saved before the default changed: always written
+	var dold := HudSettings.new()
+	dold.load_file(dpath)
+	_check.call(doff_first and not dfresh.drag_turns_view and shown_off and dwhy == "" and dback.drag_turns_view and dkept
+			and dtext.contains("[controls]") and dtext.contains("drag_turns_view=true") and dtext.contains("drag_view_v=2")
+			and not dbad.drag_turns_view and not dold.drag_turns_view,
+			"drag view: off by default (the user's pick; F1's box shows it); the box saves [controls] "
+			+ "drag_turns_view=true; only a bool sets it; an older file's true (the old default) is not kept (%s %s %s %s)"
+			% [dwhy, dback.drag_turns_view, dbad.drag_turns_view, dold.drag_turns_view])
 
 
 func _write_text(path: String, text: String) -> void:

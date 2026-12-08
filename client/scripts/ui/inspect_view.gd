@@ -1187,20 +1187,21 @@ func _column_ui(col: Dictionary) -> InspectSlot:
 		var gs := _slot({"kind": "group", "column": id, "key": g["key"]})
 		var head := "%s   %s" % [g["title"], _totals(g)] if not (g["rows"] as Array).is_empty() else str(g["title"])
 		var full := InventoryModel.fill(g)
-		if full < 0.0:
-			gs.add_child(_label(head, DIM))
-		else:   # a worn container's pocket: how full it is, as a thin bar under the heading
-			var hv := VBoxContainer.new()
-			hv.add_theme_constant_override("separation", 1)
-			hv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			hv.add_child(_label(head, DIM))
+		var hv := VBoxContainer.new()
+		hv.add_theme_constant_override("separation", 1)
+		hv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hv.add_child(_label(head, DIM))
+		if full >= 0.0:   # a worn container's pocket: how full it is, as a thin bar under the heading
 			hv.add_child(_fill_bar(full))
-			gs.add_child(hv)
 			gs.tooltip_text = _fill_tip(g)
+		if (g["rows"] as Array).is_empty():
+			# in the group's own slot: a drop on "(empty)" goes to that hand or pocket, not the column's (whose drop
+			# picks the free hand: the main one when it is empty; a flare meant for the off hand went there: the
+			# user, 2026-12-07)
+			hv.add_child(_label("   (empty)", DIM))
+		gs.add_child(hv)
 		rows.add_child(gs)
 		_group_slots[_gkey(id, g["key"])] = gs
-		if (g["rows"] as Array).is_empty():
-			rows.add_child(_label("   (empty)", DIM))
 		for r: Dictionary in g["rows"]:
 			rows.add_child(_row_ui(id, r))
 	if int(col["cut"]) > 0:
