@@ -129,6 +129,7 @@ func _run() -> void:
 		await _hands_live()
 		await _consume_live()
 		await _off_hand_drag_live()
+		await _tab_strip_live()
 		_classic_live()
 		await _character_live()
 		await _compass_live()
@@ -1196,6 +1197,9 @@ func _cursor_live() -> void:
 	await _frames(2)
 	var mode := func() -> int: return _main.cursor.mode
 	var key := _key_of(&"cursor")
+	var km := _main.key_menu
+	var toggle_was: bool = _main.hud_settings.cursor_toggle   # hud.cfg is shared: put back as found
+	km.set_option(&"cursor_toggle", false)   # hold to show it, for the first check
 	var held := [mode.call()]
 	await _press(key, true)
 	held.append(mode.call())
@@ -1204,7 +1208,6 @@ func _cursor_live() -> void:
 	_check(key != null and held == [Input.MOUSE_MODE_CAPTURED, Input.MOUSE_MODE_VISIBLE, Input.MOUSE_MODE_CAPTURED],
 			"cursor: first person keeps the mouse captured; holding %s shows the cursor, letting go captures it (%s)"
 			% [InputActions.key_of(&"cursor"), held])
-	var km := _main.key_menu
 	km.set_option(&"cursor_toggle", true)
 	var saved := _cfg_bool(UserFiles.at(km.hud_path), "controls", "cursor_toggle", true)
 	var tog := []
@@ -1255,6 +1258,8 @@ func _cursor_live() -> void:
 			"cursor: the window losing focus frees the cursor at once and keeps it free; focus back captures (%s)" % [focus])
 	await _rebind_cursor()
 	_main._set_view(view0)
+	km.set_option(&"cursor_toggle", toggle_was)   # as found (the checks above ran with it off)
+	_check(_main.hud_settings.cursor_toggle == toggle_was, "cursor: F1's toggle put back as found (%s)" % toggle_was)
 	await _frames(2)
 
 
@@ -1528,6 +1533,119 @@ func _off_hand_drag_live() -> void:
 	_check((main1 as ItemRef).uid == (main0 as ItemRef).uid if main0 is ItemRef and main1 is ItemRef else main0 == main1,
 			"off hand: the main hand still holds what it held (refused kinds: %s)" % [refused])
 	_main.item_actions.refused.disconnect(on_refused)
+
+
+## The Tab view's hands strip and Hold in left / right hand, in the real game: the hands sit above the columns in
+## no scroll; a hand flare at the feet picked by its row's menu entry "Hold in left hand" goes into the off hand
+## (right-handed), the entry is gone then and the right-hand one stays. Active items (the bridge's item::active):
+## a lit flare and a switched-on flashlight at the feet glow and are pinned in the strip's Active list; skipped
+## (said so) while the bridge sends no such column.
+func _tab_strip_live() -> void:
+	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing()
+	await _until(in_loop, ASK_TIMEOUT_MS, false)
+	if _off_item() != null:
+		await _stow_off()
+	var view: InspectView = _main.inspect
+	var ty := _cp.tables.index_of("itype", "handflare")
+	_cp.item_id.text = "handflare"
+	_cp.item_count.value = 1
+	if ty < 0 or await _op(_cp.spawn_item, "Spawn handflare") != "":
+		_check(false, "tab strip: a hand flare at the feet")
+		return
+	view.open()
+	var got := {"it": null}
+	var find := func() -> bool:
+		view.rebuild()
+		got["it"] = _lying(ty)
+		return got["it"] != null and view.row_slot((got["it"] as ItemRef).uid) != null
+	await _until(find, OP_TIMEOUT_MS, false)
+	var hs := view.column_slot("hands")
+	var in_strip := hs != null and view._hands_box.is_ancestor_of(hs) and not view._box.is_ancestor_of(hs)
+	var p: Node = hs
+	while p != null and p != view:
+		in_strip = in_strip and not p is ScrollContainer
+		p = p.get_parent()
+	var it: ItemRef = got["it"]
+	if it == null:
+		view.close()
+		_check(false, "tab strip: the hand flare's row in the Tab view")
+		return
+	view.select_only(it.uid)
+	var texts: Array = view.menu_buttons().map(func(b: Button) -> String: return b.text)
+	var left: Array = view.menu_buttons().filter(func(b: Button) -> bool: return b.text == "Hold in left hand")
+	var hand := HudSettings.hand_for("left", _main.hud_settings.left_handed())   # the off hand, a left-hander's main
+	var in_left := func() -> ItemRef:
+		var h: Variant = _main.hud_data.held.get(hand)
+		return h if h is ItemRef else null
+	var main_was: Variant = _main.hud_data.held.get("main")
+	if hand == "main" and main_was != null:
+		_check(false, "tab strip: a left-hander's main hand is empty first (holds %s)" % [main_was])
+	if not left.is_empty():
+		(left[0] as Button).pressed.emit()
+	var held := func() -> bool: return in_left.call() != null and (in_left.call() as ItemRef).type == ty and in_loop.call()
+	var went := await _until(held, OP_TIMEOUT_MS, false)
+	view.rebuild()
+	var got_it: ItemRef = in_left.call()
+	var off_row: InspectSlot = view.row_slot(got_it.uid) if got_it != null else null
+	var in_hand: bool = off_row != null and view.group_slot("hands", hand).is_ancestor_of(off_row)
+	view.select_only(got_it.uid if got_it != null else -1)
+	var after: Array = view.menu_buttons().map(func(b: Button) -> String: return b.text)
+	await _shot("tab_strip")
+	_check(in_strip and texts.slice(0, 2) == ["Hold in left hand", "Hold in right hand"] and went and in_hand
+			and not "Hold in left hand" in after and "Hold in right hand" in after,
+			"tab strip: the hands above the columns in no scroll; Hold in left hand puts the hand flare in the off hand, "
+			+ "shown in that hand (%s %s %s %s)" % [in_strip, texts, went, after])
+	view.clear_selection()
+	view.close()
+	if hand == "off":
+		await _stow_off()
+	await _active_live()
+
+
+## Part of _tab_strip_live: a lit hand flare and a switched-on flashlight at the feet are active (CDDA's item::active,
+## the bridge's 9th item_states column): their rows glow and both are pinned in the Active list.
+func _active_live() -> void:
+	var view: InspectView = _main.inspect
+	var d: Variant = JSON.parse_string(_live.sim().get_snapshot_json(0, 0))   # as sent (the snapshot pads old rows)
+	var p: Variant = (d as Dictionary).get("player") if d is Dictionary else null
+	var rows: Variant = (p as Dictionary).get("item_states") if p is Dictionary else null
+	var sent := rows is Array and (rows as Array).any(func(e: Variant) -> bool:
+		return e is Array and (e as Array).size() == Snapshot.STATE_SIZE + 1)
+	if not sent:
+		print("  (active items: this bridge sends no item::active column; the pin isn't checked live)")
+		return
+	var tys: Array = []
+	for id: String in ["handflare_lit", "flashlight_on"]:
+		_cp.item_id.text = id
+		_cp.item_count.value = 1
+		if await _op(_cp.spawn_item, "Spawn " + id) == "":
+			tys.append(_cp.tables.index_of("itype", id))
+	view.open()
+	var uids := {"list": []}
+	var pinned := func() -> bool:
+		view.rebuild()
+		uids["list"] = tys.map(func(t: int) -> int: return _lying(t).uid if _lying(t) != null else -1)
+		return (uids["list"] as Array).all(func(u: int) -> bool: return view._pin_slots.has(u))
+	var ok := tys.size() == 2 and await _until(pinned, OP_TIMEOUT_MS, false)
+	var glow := (uids["list"] as Array).all(func(u: int) -> bool:
+		return view.row_slot(u) != null and view.row_slot(u).get_node_or_null("Glow") != null)
+	await _shot("tab_active")
+	_check(ok and glow, "active: a lit hand flare and a switched-on flashlight at the feet glow and are pinned (%s %s)"
+			% [uids["list"], view._pin_slots.keys()])
+	view.close()
+
+
+## A few frames on, the game's own viewport saved as <name>.png in --shots=<an existing folder> (real screen only).
+func _shot(name: String) -> void:
+	for i in 6:
+		await process_frame
+	if DisplayServer.get_name() == "headless":
+		return
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shots=") and DirAccess.dir_exists_absolute(a.trim_prefix("--shots=")):
+			var img := root.get_texture().get_image()
+			if img != null:
+				img.save_png(a.trim_prefix("--shots=").path_join(name.validate_filename() + ".png"))
 
 
 ## The off hand's item, null for none.

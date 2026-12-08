@@ -22,7 +22,12 @@ extends Control
 ## item inside another one on the list goes along with it. The heading counts them; at the end the status line
 ## says how many couldn't go and the last reason. Closing the view doesn't stop it. A bar under the columns does
 ## the same for the selection by button (VR pointers too): drop on your square, into each worn container, unload
-## each into the inventory, stop a batch, clear the selection.
+## each into the inventory, stop a batch, clear the selection; for one item also Hold in left / right hand.
+##
+## The hands are a strip above the columns, always in sight (the user, 2026-12-07): left and right hand (main or
+## off by main_on_left), each a drop slot with what it holds and CDDA's last refusal for it. Active items (CDDA's
+## item::active as the bridge sends it: lit, switched on, armed, running) glow yellow wherever their row is, and
+## up to MAX_PINNED are listed again in an Active list right of the hands, acting on the same item.
 
 signal opened
 signal closed
@@ -47,6 +52,13 @@ const CANT_TAKE := "You can't take that now."
 const TAKE_OFF := "Take off"
 const CANT_FIT := "You can't fit that now."
 const CANT_TAKE_OFF := "You can't take that off now."
+const ACTIVE := Color(1.0, 0.86, 0.3)   # an active item's name and glow (lit, switched on, armed, running)
+const ACTIVE_AT := 7             # CDDA's item::active in a Snapshot.item_states state (an older bridge: not there)
+const MAX_PINNED := 8            # active items listed again at the top (the rest: "... and N more")
+const HAND_ROWS := 3             # rows a hand (or the Active list) shows before it scrolls
+const PIN_ROW_H := 40.0          # a pinned row: its name and where it is
+const HOLD := {"left": "Hold in left hand", "right": "Hold in right hand"}
+const MAX_HOLDS_SENT := 32       # holds and takes waiting for CDDA's answer, remembered for a refusal's hand
 
 var hands: Hands
 var actions: ItemActions
@@ -109,6 +121,7 @@ var _marquee_moved := false
 var _marquee_box: Panel  # the box drawn while it goes on
 var _menu: PopupMenu     # the right-click menu: the selection bar's actions
 var _menu_buttons: Array[Button] = []
+var menu_at := Vector2i.ZERO   # where the right-click menu last opened (screen position; the row clicked)
 var _rows_by_uid := {}   # uid -> row of `cols`
 var _batch: Array = []   # {inspect_uid, type} still to move, in order
 var _batch_target := {}
@@ -119,6 +132,16 @@ var _batch_failed := false   # the item moving now was refused or couldn't be se
 var _batch_total := 0    # items in the batch; 0 = none running
 var _batch_bad := 0
 var _batch_why := ""
+## True when the main hand is the left one (main's: HudSettings or, in VR, VrSettings): which hand the hands
+## strip shows on the left and the Hold in left / right hand entries pick. Unset: right-handed.
+var main_on_left := Callable()
+var _hands_box: HBoxContainer   # fixed above the columns: the two hands, then the Active list
+var _hand_why := {}      # "main" / "off" -> CDDA's last refusal of a hold or take into that hand, shown under it
+var _hold_for := {}      # uid -> the hand a hold or take of it went to (its refusal shows there), MAX_HOLDS_SENT
+var _pin_slots := {}     # uid -> its row in the Active list (the item's own row is in _row_slots)
+var _pin_shown := {}     # uid -> selected as its pinned row shows it now
+var _row_scroll := {}    # uid -> the ScrollContainer its row is in (a hand's list or its column's)
+var _bar_hold := {}      # "left" / "right" -> the bar's Hold in ... hand button
 var _sel_style := _style(SELECTED, 0)
 var _no_style := StyleBoxEmpty.new()
 
@@ -157,6 +180,10 @@ func _init(h: Hands, a: ItemActions) -> void:
 	_carry_box.visible = false
 	top.add_child(_carry_box)
 	close_button = _bar_button("Close", close, "Close (Tab)", top)   # for a pointer alone (the VR panel)
+	_hands_box = HBoxContainer.new()   # the hands stay in sight however far a column is scrolled
+	_hands_box.name = "HandsStrip"
+	_hands_box.add_theme_constant_override("separation", 8)
+	v.add_child(_hands_box)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED   # each column scrolls on its own
@@ -169,6 +196,9 @@ func _init(h: Hands, a: ItemActions) -> void:
 	_bar = HBoxContainer.new()
 	_bar.visible = false
 	v.add_child(_bar)
+	for side: String in ["left", "right"]:
+		_bar_hold[side] = _bar_button(HOLD[side], hold_in.bind(side),
+				"CDDA's rules decide (one-handed, not worn, a free hand); a refusal shows under that hand")
 	_bar_drop = _bar_button("Drop here", act.bind("drop", ""), "Drop them all on your square")
 	_into_box = HBoxContainer.new()   # "Into the ..." per worn container, made again on each rebuild
 	_bar.add_child(_into_box)
@@ -204,6 +234,8 @@ func open() -> void:
 	_prev_mouse = _mouse()
 	_mouse(Input.MOUSE_MODE_VISIBLE)
 	_say("")
+	_hand_why.clear()
+	_hold_for.clear()
 	selection.clear()
 	_anchor = -1
 	visible = true
@@ -308,10 +340,14 @@ func _show_carry() -> void:
 func rebuild() -> void:
 	_dirty = false
 	_fresh_cols()
-	for c in _box.get_children():
-		_box.remove_child(c)
-		c.queue_free()
+	for box: Control in [_box, _hands_box]:
+		for c in box.get_children():
+			box.remove_child(c)
+			c.queue_free()
 	_row_slots.clear()
+	_pin_slots.clear()
+	_pin_shown.clear()
+	_row_scroll.clear()
 	_col_slots.clear()
 	_group_slots.clear()
 	_ticks.clear()
@@ -326,7 +362,13 @@ func rebuild() -> void:
 		if not it is ItemRef or (it as ItemRef).type != selection[uid]:
 			selection.erase(uid)
 	for col in cols:
-		_box.add_child(_column_ui(col))
+		if col["kind"] == "hands":
+			_hands_box.add_child(_hands_ui(col))
+		else:
+			_box.add_child(_column_ui(col))
+	var pins := _active_ui()   # after every row: it lists rows shown below
+	if pins != null:
+		_hands_box.add_child(pins)
 	for b in _into_box.get_children():
 		_into_box.remove_child(b)
 		b.queue_free()
@@ -370,7 +412,7 @@ func tile_of(uid: int) -> Dictionary:
 ## the rows of its column from the last clicked one, a click selects only it; on a row already selected that waits
 ## for the button to come up without a drag (dragging takes the selection along). A right press opens the menu of
 ## what to do with the selection (the row alone when it wasn't selected).
-func row_input(r: Dictionary, event: InputEvent) -> void:
+func row_input(r: Dictionary, event: InputEvent, from: Control = null) -> void:
 	var mb := event as InputEventMouseButton
 	if mb == null:
 		return
@@ -389,7 +431,7 @@ func row_input(r: Dictionary, event: InputEvent) -> void:
 		if mb.pressed:
 			if not selection.has(uid):
 				select_only(uid)
-			var s: InspectSlot = _row_slots.get(uid)
+			var s: Control = from if from != null else _row_slots.get(uid)
 			show_menu(s.get_screen_transform() * mb.position if s != null and s.is_inside_tree() else mb.global_position)
 		return
 	if mb.button_index != MOUSE_BUTTON_LEFT:
@@ -440,7 +482,7 @@ func paint_at(point: Vector2) -> void:
 		return
 	for uid: int in _row_slots:
 		var s: InspectSlot = _row_slots[uid]
-		var sc: Control = _col_scroll.get(_row_col.get(uid, ""))
+		var sc: Control = _row_scroll.get(uid)
 		if uid != _paint_uid and s.is_visible_in_tree() and s.get_global_rect().has_point(point) and sc != null 				and sc.get_global_rect().has_point(point):   # not a row scrolled out of sight under the title or bar
 			if _row_col.get(uid) == _row_col.get(_paint_uid):
 				_put_run(_paint_uid, uid, _paint_on)
@@ -493,9 +535,9 @@ func marquee_to(point: Vector2) -> void:
 	_marquee_moved = true
 	selection = _marquee_base.duplicate()
 	for col_id: String in _col_uids:
-		var sc: Control = _col_scroll.get(col_id)
 		for uid: int in _col_uids[col_id]:   # listing order: the cap keeps the first ones
 			var s: InspectSlot = _row_slots.get(uid)
+			var sc: Control = _row_scroll.get(uid)
 			if s == null or sc == null or not s.is_visible_in_tree():
 				continue
 			var seen := s.get_global_rect().intersection(sc.get_global_rect())
@@ -537,6 +579,9 @@ func menu_buttons() -> Array[Button]:
 	var out: Array[Button] = []
 	if selection.is_empty():
 		return out
+	for side: String in ["left", "right"]:
+		if _can_hold(side):
+			out.append(_bar_hold[side])
 	out.append(_bar_drop)
 	for b in _into_box.get_children():
 		if b is Button:
@@ -562,7 +607,8 @@ func _popup_menu(buttons: Array, screen_at: Vector2) -> void:
 		_menu.add_item(_menu_buttons[i].text, i)
 	if _menu_buttons.is_empty() or not is_inside_tree() or not screen_at.is_finite():
 		return
-	_menu.position = Vector2i(screen_at)
+	menu_at = Vector2i(screen_at)
+	_menu.position = menu_at
 	_menu.popup()
 
 
@@ -744,6 +790,7 @@ func _drop_one(data: Variant, target: Dictionary, one := true) -> String:
 			return fit(it, p["gun"])
 		"move":
 			_say("")
+			_hold_for.erase(it.uid)
 			var op := hands.move(HAND, it, p["drop"])
 			if op == "" and status == "":
 				_say(CANT)
@@ -751,16 +798,22 @@ func _drop_one(data: Variant, target: Dictionary, one := true) -> String:
 			return op
 		"take":
 			_say("")
+			_to_hand(p["hand"], it.uid)
 			var ok := hands.take(HAND, _target(it), p["hand"])
 			if not ok and status == "":
 				_say(CANT_TAKE)
+			if not ok:
+				_hand_why[p["hand"]] = status
 			refresh()
 			return "take" if ok else ""
 		"hold":
 			_say("")
+			_to_hand(p["hand"], it.uid)
 			var held := hands.hold(HAND, it, p["hand"])
 			if not held and status == "":
 				_say(CANT)
+			if not held:
+				_hand_why[p["hand"]] = status
 			refresh()
 			return "hold" if held else ""
 	return ""
@@ -907,6 +960,10 @@ func _on_refused(hand: String, target_: Dictionary, reason: String) -> void:
 	if hand == HAND:
 		var why := InventoryModel.clean(reason, MAX_STATUS)
 		_say(why)
+		var about: Variant = target_.get("item")
+		if about is ItemRef and _hold_for.has((about as ItemRef).uid):   # a hold or take: under that hand too
+			_hand_why[_hold_for[(about as ItemRef).uid]] = why
+			_hold_for.erase((about as ItemRef).uid)
 		var it: Variant = target_.get("item")
 		if _batch_now >= 0 and it is ItemRef and (it as ItemRef).uid == _batch_now and not _batch_failed:
 			_batch_failed = true
@@ -1011,11 +1068,12 @@ static func _many(data: Variant) -> Array:
 	return out
 
 
-## The selected uids in listing order (columns left to right, rows top down).
+## The selected uids in listing order (the hands, then columns left to right, rows top down: _col_uids in the order
+## built).
 func _ordered_selection() -> Array:
 	var out := []
-	for col in cols:
-		for u: int in _col_uids.get(col["id"], []):
+	for id: String in _col_uids:
+		for u: int in _col_uids[id]:
 			if selection.has(u):
 				out.append(u)
 	return out
@@ -1111,6 +1169,11 @@ func _show_selection() -> void:
 		var t: Label = _ticks.get(uid)
 		if t != null:
 			t.text = TICK_ON if on else TICK_OFF
+	for uid: int in _pin_slots:   # (at most MAX_PINNED; restyled only when changed, as above)
+		var pin_on := selection.has(uid)
+		if pin_on != _pin_shown.get(uid, false):
+			_pin_shown[uid] = pin_on
+			(_pin_slots[uid] as InspectSlot).add_theme_stylebox_override("panel", _sel_style if pin_on else _no_style)
 	_update_head()
 
 
@@ -1131,6 +1194,8 @@ func _update_head() -> void:
 	var some := not selection.is_empty()
 	for b: Control in [_bar_drop, _into_box, _bar_unload, _bar_clear]:
 		b.visible = some
+	for side: String in _bar_hold:
+		(_bar_hold[side] as Control).visible = _can_hold(side)
 	_bar_stop.visible = _batch_total > 0
 	_bar.visible = some or _batch_total > 0
 
@@ -1204,6 +1269,7 @@ func _column_ui(col: Dictionary) -> InspectSlot:
 		_group_slots[_gkey(id, g["key"])] = gs
 		for r: Dictionary in g["rows"]:
 			rows.add_child(_row_ui(id, r))
+			_row_scroll[r["uid"]] = scroll
 	if int(col["cut"]) > 0:
 		rows.add_child(_label("... and %d more" % int(col["cut"]), DIM))
 	return slot
@@ -1240,11 +1306,17 @@ static func _fill_tip(g: Dictionary) -> String:
 			% ", ".join(parts))
 
 
-func _row_ui(col_id: String, r: Dictionary) -> InspectSlot:
+## Item row `r` of column `col_id`. `where` set: its copy in the Active list (no [ ] box, no indent, where it is
+## under its name); it acts on the same item. An active item's row glows (is_active).
+func _row_ui(col_id: String, r: Dictionary, where := "", run := "") -> InspectSlot:
+	var pinned := where != ""
 	var slot := _slot({"kind": "row", "column": col_id, "row": r})
 	slot.row = r
-	var depth := clampi(int(r["depth"]), 0, InventoryModel.MAX_DEPTH)
+	var depth := 0 if pinned else clampi(int(r["depth"]), 0, InventoryModel.MAX_DEPTH)
 	var uid: int = r["uid"]
+	var lit := r.get("item") is ItemRef and is_active(uid)
+	if lit:   # first of all: drawn behind the tile and the row
+		slot.add_child(_glow())
 	var tile := tile_of(uid)
 	if not tile.is_empty():   # first: drawn behind the row
 		slot.add_child(ItemTileView.new(tile, INDENT * depth, uid))
@@ -1258,7 +1330,7 @@ func _row_ui(col_id: String, r: Dictionary) -> InspectSlot:
 		pad.custom_minimum_size.x = INDENT * depth
 		pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		line.add_child(pad)
-	if r.get("item") is ItemRef:
+	if r.get("item") is ItemRef and not pinned:
 		var tick := _label(TICK_OFF, DIM)
 		tick.custom_minimum_size = Vector2(ROW_H, ROW_H)
 		tick.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1268,10 +1340,14 @@ func _row_ui(col_id: String, r: Dictionary) -> InspectSlot:
 		tick.gui_input.connect(tick_input.bind(uid, tick))
 		line.add_child(tick)
 		_ticks[uid] = tick
-		_row_col[uid] = col_id
-		(_col_uids[col_id] as Array).append(uid)
+		var list_id := run if run != "" else col_id   # (a hand: its own list, Shift+click stays in it)
+		_row_col[uid] = list_id
+		if not _col_uids.has(list_id):
+			_col_uids[list_id] = []
+		(_col_uids[list_id] as Array).append(uid)
 	var box: bool = r["is_container"]
-	var name_label := _label(("+ " if box else "") + InventoryModel.row_name(r), BOX if box else Color.WHITE)
+	var name_label := _label(("+ " if box else "") + InventoryModel.row_name(r),
+			ACTIVE if lit else BOX if box else Color.WHITE)
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	line.add_child(name_label)
@@ -1296,7 +1372,7 @@ func _row_ui(col_id: String, r: Dictionary) -> InspectSlot:
 			_mod_buttons[uid] = b
 	else:
 		line.add_child(_label(InventoryModel.weight_text(r["weight_g"]), DIM))
-	var note: String = r["note"]
+	var note: String = where if pinned else r["note"]
 	if note != "":
 		var n := _label(note, DIM)
 		n.add_theme_font_size_override("font_size", 12)
@@ -1307,11 +1383,178 @@ func _row_ui(col_id: String, r: Dictionary) -> InspectSlot:
 		slot.tooltip_text = "%s (on the gun you hold)\n%s" % [InventoryModel.row_name(r), note]
 	if not tile.is_empty():
 		slot.tooltip_text += "\n" + ItemTile.words(tile)
+	if lit:
+		slot.tooltip_text += "\nActive: lit, switched on or running."
 	if r["pending"]:
 		slot.modulate = PENDING
 		slot.tooltip_text += "\n(moving)"
-	_row_slots[r["uid"]] = slot
+	if pinned:
+		_pin_slots[uid] = slot
+	else:
+		_row_slots[uid] = slot
 	return slot
+
+
+## The yellow glow behind an active item's row.
+static func _glow() -> Panel:
+	var g := Panel.new()
+	g.name = "Glow"
+	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var s := _style(Color(ACTIVE, 0.16), 0)
+	s.border_color = Color(ACTIVE, 0.85)
+	s.set_border_width_all(1)
+	s.shadow_color = Color(ACTIVE, 0.35)
+	s.shadow_size = 4
+	g.add_theme_stylebox_override("panel", s)
+	return g
+
+
+## CDDA counts item `uid` active: lit, switched on, an armed timer, a running cooker (the bridge leaves out food
+## that only warms or cools, corpses that will rise and drying items). False from a bridge too old to say.
+func is_active(uid: int) -> bool:
+	var w: WorldView = hands.world if hands != null else null
+	var s: Variant = w.snapshot.item_states.get(uid) if w != null and w.snapshot != null else null
+	return s is PackedInt32Array and (s as PackedInt32Array).size() > ACTIVE_AT and s[ACTIVE_AT] == 1
+
+
+## The Hands column as a strip above the others, always in sight: the left hand, then the right (main or off by
+## main_on_left), each the drop slot of that hand with what it holds (scrolling past HAND_ROWS rows) and CDDA's
+## last refusal for it. The strip around them is the column's slot (a drop there: the free hand).
+func _hands_ui(col: Dictionary) -> InspectSlot:
+	var slot := _slot({"kind": "column", "column": "hands"})
+	slot.name = "Hands"
+	slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slot.add_theme_stylebox_override("panel", _style(Color(0.12, 0.12, 0.15, 0.95), 6))
+	_col_slots["hands"] = slot
+	_col_uids["hands"] = []
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 8)
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.add_child(h)
+	var left_main := bool(main_on_left.call()) if main_on_left.is_valid() else false
+	for side: String in ["left", "right"]:
+		var hand := HudSettings.hand_for(side, left_main)
+		for g: Dictionary in col["groups"]:
+			if str(g["key"]) == hand:
+				h.add_child(_hand_ui(g, side))
+	if int(col["cut"]) > 0:
+		h.add_child(_label("... and %d more" % int(col["cut"]), DIM))
+	return slot
+
+
+## One hand of the strip (`g`: its group, `side`: "left" / "right").
+func _hand_ui(g: Dictionary, side: String) -> InspectSlot:
+	var hand := str(g["key"])
+	var gs := _slot({"kind": "group", "column": "hands", "key": hand})
+	gs.name = side.capitalize() + "Hand"
+	gs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gs.custom_minimum_size.x = COLUMN_W
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 1)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gs.add_child(v)
+	var list: Array = g["rows"]
+	var head := "%s hand (%s)" % [side.capitalize(), hand]
+	v.add_child(_label(head if list.is_empty() else "%s   %s" % [head, _totals(g)], Color.WHITE))
+	if list.is_empty():
+		v.add_child(_label("   (empty)", DIM))   # in the hand's own slot: a drop on it goes to this hand
+	else:
+		var sc := ScrollContainer.new()
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		sc.mouse_filter = Control.MOUSE_FILTER_PASS
+		sc.custom_minimum_size.y = mini(list.size(), HAND_ROWS) * (ROW_H + 4.0)
+		v.add_child(sc)
+		var rows := VBoxContainer.new()
+		rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sc.add_child(rows)
+		for r: Dictionary in list:   # a row that takes no drop passes it to this hand
+			rows.add_child(_row_ui("hands", r, "", "hands:" + hand))
+			_row_scroll[r["uid"]] = sc
+	var why: String = _hand_why.get(hand, "")
+	if why != "":
+		var n := _label(why, BAD)
+		n.name = "Refused"
+		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(n)
+	_group_slots[_gkey("hands", hand)] = gs
+	return gs
+
+
+## The Active list, right of the hands: the active items (is_active) of the other columns, in listing order, at most
+## MAX_PINNED, each again as a row acting on the same item (drag, select, right-click, hold); null when there are
+## none. Their own rows glow where they are.
+func _active_ui() -> Control:
+	var list: Array = []
+	var more := 0
+	for col in cols:
+		if col["kind"] == "hands":   # in sight already
+			continue
+		for g: Dictionary in col["groups"]:
+			for r: Dictionary in g["rows"]:
+				if not r.get("item") is ItemRef or r.has("mod_of") or not is_active(int(r["uid"])):
+					continue
+				if list.size() < MAX_PINNED:
+					list.append([col, r])
+				else:
+					more += 1
+	if list.is_empty():
+		return null
+	var p := PanelContainer.new()
+	p.name = "Active"
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
+	p.custom_minimum_size.x = COLUMN_W
+	p.add_theme_stylebox_override("panel", _style(Color(0.16, 0.14, 0.08, 0.95), 6))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 1)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(v)
+	v.add_child(_label("Active (lit, on, running)", ACTIVE))
+	var sc := ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.mouse_filter = Control.MOUSE_FILTER_PASS
+	sc.custom_minimum_size.y = mini(list.size(), HAND_ROWS) * PIN_ROW_H
+	v.add_child(sc)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(rows)
+	for e: Array in list:
+		var col: Dictionary = e[0]
+		rows.add_child(_row_ui(col["id"], e[1], "   in: " + str(col["title"])))
+	if more > 0:
+		v.add_child(_label("... and %d more" % more, DIM))
+	return p
+
+
+## Can the one selected item go into the hand on `side` (Hold in left / right hand)? Not when that hand holds it.
+func _can_hold(side: String) -> bool:
+	if selection.size() != 1 or hands == null:
+		return false
+	var uid: int = selection.keys()[0]
+	return plan({"inspect_uid": uid, "type": selection[uid]}, _hand_target(side))["do"] in ["hold", "take"]
+
+
+## The Hands group of the hand on `side` ("left" / "right").
+func _hand_target(side: String) -> Dictionary:
+	var left_main := bool(main_on_left.call()) if main_on_left.is_valid() else false
+	return {"kind": "group", "column": "hands", "key": HudSettings.hand_for(side, left_main)}
+
+
+## Hold in left / right hand: the one selected item into that hand, as a drop on it (CDDA's rules; a refusal shows
+## under the hand). The action started ("hold", "take") or "".
+func hold_in(side: String) -> String:
+	if not _can_hold(side):
+		return ""
+	var uid: int = selection.keys()[0]
+	return _drop_one({"inspect_uid": uid, "type": selection[uid]}, _hand_target(side))
+
+
+## A hold or take of item `uid` into `hand` starts: that hand's old refusal goes; CDDA's refusal of this one (it
+## comes later, by the item) is shown there.
+func _to_hand(hand: String, uid: int) -> void:
+	if _hold_for.size() >= MAX_HOLDS_SENT and not _hold_for.has(uid):
+		_hold_for.clear()   # answers that never came (CDDA answers each, so not in play)
+	_hold_for[uid] = hand
+	_hand_why.erase(hand)
 
 
 func _slot(target: Dictionary) -> InspectSlot:

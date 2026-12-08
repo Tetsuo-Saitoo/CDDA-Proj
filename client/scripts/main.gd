@@ -354,6 +354,8 @@ func _ready() -> void:
 	request_ui.get_parent().add_child(inspect)
 	request_ui.get_parent().move_child(inspect, request_ui.get_index())   # prompts and F1 draw over it
 	inspect.character = character_data   # G2: carried weight and volume against the limits, from the sheet
+	inspect.main_on_left = func() -> bool:   # the hands strip's order, Hold in left / right hand
+		return vr.settings["main_hand"] == "left" if vr != null else hud_settings.left_handed()
 	vise_bench = ViseBench.new()   # V2: E on a bench vise in reach with the gun wielded: the gun in it, its mods beside
 	vise_bench.actions = item_actions
 	vise_bench.world = world

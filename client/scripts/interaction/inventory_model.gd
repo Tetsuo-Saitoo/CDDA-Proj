@@ -7,7 +7,9 @@ extends RefCounted
 ## the sim judges them. Names come from game data: control characters are stripped and lengths capped.
 ##
 ## columns() returns, in order:
-##   "hands"   wielded (group "main") and off hand (group "off"), each with what is inside it;
+##   "hands"   wielded (group "main") and off hand (group "off"), each with what is inside it; the off-hand item
+##             wherever it lies (CDDA keeps it in its pocket: listed here, not there, so its pocket's numbers leave
+##             it out);
 ##   "worn:<uid>" one per worn container, outermost first: its contents grouped by pocket (key = pocket index);
 ##   "loose"   carried items on the body outside any container (only when there are some);
 ##   "nearby"  ground items on the squares in reach, grouped by square (key = Vector3i; "here" always listed).
@@ -62,6 +64,9 @@ static func columns(picker: ItemPicker, tables: IdTables, actions: ItemActions) 
 	var worn_uids := {}
 	for c in worn:
 		worn_uids[c.uid] = true
+	for r in all:   # the off hand's item, in a pocket too: in the off hand (the Tab view's hands strip shows it)
+		if r.is_off_hand() and not r.is_wielded():
+			_add_tree(hands, off, r, 0, kids, tables, actions, seen, am)
 	for r: ItemRef in kids.get(0, []):
 		if r.is_wielded():
 			_add_tree(hands, main, r, 0, kids, tables, actions, seen, am)

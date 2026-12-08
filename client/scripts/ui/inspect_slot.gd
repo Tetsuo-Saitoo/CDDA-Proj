@@ -19,7 +19,7 @@ func _init() -> void:
 
 func _gui_input(event: InputEvent) -> void:
 	if view != null and not row.is_empty():
-		view.row_input(row, event)   # clicks select
+		view.row_input(row, event, self)   # clicks select (the menu opens at this row)
 
 
 func _get_drag_data(_at: Vector2) -> Variant:
