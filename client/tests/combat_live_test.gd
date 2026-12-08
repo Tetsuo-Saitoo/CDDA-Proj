@@ -348,7 +348,8 @@ func _two_guns_live() -> void:
 			("two guns: RMB and LMB held aim both (the request names the other gun: %s); RMB let go fires the "
 			+ "Glock 17 (%d -> %d), LMB let go then the off hand's 19 from the same aim (%d -> %d), nothing open after")
 			% [offered, m0, main_gun.call(), o0, off_gun.call()])
-	_check(vm.kicks > k0[0] and off_vm.kicks == k0[1] + 1,
+	await _until(func() -> bool: return vm.kicks > k0[0] and off_vm.kicks > k0[1], 2000, false)   # (the rounds' events)
+	_check(vm.kicks == k0[0] + 1 and off_vm.kicks == k0[1] + 1,
 			"two guns: each shot kicks its own gun in first person (the 17 %d -> %d, the 19 %d -> %d)"
 			% [k0[0], vm.kicks, k0[1], off_vm.kicks])
 	var o1: int = off_gun.call()
@@ -366,8 +367,41 @@ func _two_guns_live() -> void:
 			and _main.gun_bubble.text_of("left") != "",
 			"two guns: an LMB click fires the off hand's 19 alone (%d -> %d), the 17 untouched; its bubble shows \"%s\""
 			% [o1, off_gun.call(), _main.gun_bubble.text_of("left")])
+	await _until(func() -> bool: return off_vm.kicks > k1[1], 2000, false)
 	_check(vm.kicks == k1[0] and off_vm.kicks == k1[1] + 1,
 			"two guns: the LMB shot kicks the 19 only (the 17 %d -> %d, the 19 %d -> %d)" % [k1[0], vm.kicks, k1[1], off_vm.kicks])
+	await _aimed_off_shot(off_gun, main_gun, target)
+
+
+## The off hand's 19 aimed and fired by CDDA's aim-and-shoot (the 1-9 keys' AIMED_SHOT: it aims over turns, then
+## fires): the 19 kicks once when its round goes, the 17 not at all.
+func _aimed_off_shot(off_gun: Callable, main_gun: Callable, target: Vector3i) -> void:
+	var vm: WeaponViewmodel = _main.viewmodel
+	var off_vm: WeaponViewmodel = _main.off_viewmodel
+	if _main.world.snapshot.creature_at(target) == null and not await _spawn_zombie(target):
+		return
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var o0: int = off_gun.call()
+	var m0: int = main_gun.call()
+	var k0 := [vm.kicks, off_vm.kicks]
+	_live.queue_action("fp3d_fire_off")
+	if not await _until(func() -> bool: return _main.request_ui.target_widget() != null, ASK_TIMEOUT_MS, false):
+		_check(false, "two guns: H's 19 aims for an aimed shot (%s)" % [_live.request])
+		return
+	var tw := _main.request_ui.target_widget()
+	var i := tw.actions.find("AIMED_SHOT")
+	if i < 0:
+		_check(false, "two guns: CDDA offers AIMED_SHOT for the off hand's 19 (%s)" % [tw.actions])
+		root.push_input(_esc_key())
+		return
+	tw.press(i)
+	await _until(func() -> bool: return off_gun.call() < o0, OP_TIMEOUT_MS, false)
+	await _until(func() -> bool: return off_vm.kicks > k0[1], 2000, false)
+	if await _until(_main.request_ui.is_showing, 2000, false):
+		root.push_input(_esc_key())   # CDDA aims on after the shot
+	_check(o0 - off_gun.call() == 1 and main_gun.call() == m0 and off_vm.kicks == k0[1] + 1 and vm.kicks == k0[0],
+			"two guns: the 19's aim-and-shoot (AIMED_SHOT) kicks the 19 once when it fires, not the 17 (19 %d -> %d, "
+			% [o0, off_gun.call()] + "kicks 17 %d -> %d, 19 %d -> %d)" % [k0[0], vm.kicks, k0[1], off_vm.kicks])
 	await _until(_in_loop, ASK_TIMEOUT_MS, false)
 	_live.queue_action("fp3d_stow_off")
 	var stowed := func() -> bool: return off_gun.call() == -1 and _in_loop()

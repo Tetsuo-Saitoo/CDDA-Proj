@@ -1,5 +1,7 @@
 # WORKLOG
 
+- 2026-12-07 — In first person each gun now kicks when its round actually goes off, whatever fired it: a click, an aimed shot with the number keys, a long aim, or the other gun's shot from a shared aim. The game now says which hand's gun fired each round. Fork and client tests pass on Windows and Linux.
+
 - 2026-12-04 — A gun held in the off hand is now drawn in first person on the flat screen, on the other side from the main gun, and kicks on its own when it fires (LMB, or let go after both aim); aiming it brings it to the middle. Changing the main hand in F1 now moves the guns at once. VR unchanged. Client and live combat tests pass on Windows and Linux; checked on a real screen.
 
 - 2026-12-04 — Target requests in Godot now carry `gun_mode` and `other.gun_mode` (the GDExtension left them out); the off-hand gun in the snapshot skips a lone gunmod.

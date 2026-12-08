@@ -14,14 +14,15 @@ extends Node3D
 ## new turn each time) and a warm light around it. Both come together at most once every FLASH_GAP_S: a shot
 ## sooner only recoils, so a long burst never flashes faster than 3 times a second (photosensitivity, as the
 ## lightning flash). `flashes` off (main.gd: the HUD's flash setting) shows neither.
-## `kick()` follows CDDA's real shots (AimController.shot_went); a trigger pull with no round (HitFeedback.misfired)
+## `kick()` follows CDDA's real rounds (HitFeedback.gun_fired: the round's projectile event names the gun, main.gd
+## kicks that hand's viewmodel); a trigger pull with no round (HitFeedback.misfired)
 ## calls `click()` instead: a dry click, no recoil, no flash.
 ## `set_mods()` shows the held gun's installed gunmods (Snapshot.player_gun `mods`) as boxes at their slots, the
 ## same layout as the VR gun (GunMods.slot / dress). A sight mod (SIGHT_LOCATIONS) raises the aimed gun so the eye
 ## looks over the sight (aimed_pose); the shot still flies along the eye's line, and its spread stays CDDA's
 ## (which already counts the sight). Scopes don't zoom: the bridge sends no sight numbers yet.
 ## The off hand's gun is a second viewmodel (main.gd's off_viewmodel, `off_hand`): the other side, fed by
-## `show_gun(Snapshot.player_offhand_gun)`, kicked by AimController.off_shot_went.
+## `show_gun(Snapshot.player_offhand_gun)`, kicked when HitFeedback.gun_fired names the off hand.
 
 const REST := Vector3(0.22, -0.2, -0.42)
 const AIMED := Vector3(0.0, -0.13, -0.38)

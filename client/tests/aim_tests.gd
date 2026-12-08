@@ -1963,8 +1963,8 @@ func _test_viewmodel_mods(root: Node, tables: IdTables) -> void:
 
 
 ## The off hand's gun on the flat screen (main.gd's off_viewmodel): drawn on the other side from the main hand's,
-## from Snapshot.player_offhand_gun with the same shape rules, junk drawing nothing; and its own kick: the answer that
-## fires it (FIRE aiming it, FIRE_OTHER with it as the other gun) gives off_shot_went, never the main gun's kick.
+## from Snapshot.player_offhand_gun with the same shape rules, junk drawing nothing; and which gun kicks: the player's
+## projectile event names it (`amount` 1 main, 2 off: HitFeedback.gun_fired), anything else kicks nothing.
 func _test_offhand_gun(root: Node, aim: AimController, tables: IdTables) -> void:
 	var g19 := tables.index_of("itype", "glock_19")
 	var rifle := tables.index_of("itype", "remington_870")
@@ -1989,40 +1989,16 @@ func _test_offhand_gun(root: Node, aim: AimController, tables: IdTables) -> void
 			"off-hand gun: rests on the other side (%s, %s), its shape, grime, jam and suppressor from the snapshot "
 			% [right_handed_left, left_handed_right] + "(pistol %s, rifle %s), junk shows nothing (%s)" % [pistol, long, junk_ok])
 
-	var main_kicks := [0]
-	var off_kicks := [0]
-	var count_main := func() -> void: main_kicks[0] += 1
-	var count_off := func() -> void: off_kicks[0] += 1
-	aim.shot_went.connect(count_main)
-	aim.off_shot_went.connect(count_off)
-	var both := {"kind": "target", "mode": "fire", "hand": "main", "other": {"hand": "off", "gun_mode": "DEFAULT"}}
-	aim.on_request(both)
-	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE"})   # the main gun: its shot requests kick it, not this
-	var after_main := [main_kicks[0], off_kicks[0]]
-	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE_OTHER"})   # the off hand's 19 from the 17's aim
-	var after_other := [main_kicks[0], off_kicks[0]]
-	aim.on_request({"kind": "target", "mode": "fire", "hand": "off"})   # the off hand's gun aimed alone (LMB)
-	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE"})
-	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE_OTHER"})   # no other gun named: nothing
-	aim.on_answer({"cancel": true})
-	aim.on_answer({"pos": Vector3i.ZERO, "action": 5})
-	var after_off := [main_kicks[0], off_kicks[0]]
-	aim.on_request({"kind": "target", "mode": "fire", "hand": "off", "other": {"hand": "main"}})
-	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE_OTHER"})   # the main gun from the off hand's aim
-	var main_other := [main_kicks[0], off_kicks[0]]
-	aim.on_request({"kind": "target", "mode": "fire", "hand": "off", "other": {"hand": "off"}})   # junk: one hand twice
-	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE_OTHER"})
-	aim.on_request({"kind": "target", "mode": "fire", "hand": "left", "other": "off"})   # junk hands
-	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE"})
-	aim.on_answer({"pos": Vector3i.ZERO, "action": "FIRE_OTHER"})
-	var junk := [main_kicks[0], off_kicks[0]]
-	_check.call(after_main == [0, 0] and after_other == [0, 1] and after_off == [0, 2] and main_other == [1, 2]
-			and junk == [1, 2] and aim.aimed_hand == "" and aim.other_hand == "",
-			"off-hand gun: FIRE_OTHER and FIRE on its own aim kick it, never the main gun; FIRE_OTHER from its aim "
-			+ "kicks the main one; junk hands nothing (%s %s %s %s %s)" % [after_main, after_other, after_off, main_other, junk])
-	aim.on_request({"kind": "target", "mode": "fire"})   # as before: no hands
-	aim.shot_went.disconnect(count_main)
-	aim.off_shot_went.disconnect(count_off)
+	var got: Array = []
+	var on_fired := func(h: String) -> void: got.append(h)
+	aim.hits.gun_fired.connect(on_fired)
+	var me := aim.hits.player_uid()
+	aim.hits.on_events([{"kind": "projectile", "uid": me, "amount": 1}, {"kind": "projectile", "uid": me, "amount": 2},
+			{"kind": "projectile", "uid": me, "amount": 0}, {"kind": "projectile", "uid": me + 5, "amount": 2},
+			{"kind": "projectile", "uid": me, "amount": 3}, {"kind": "projectile", "uid": me, "amount": "off"},
+			{"kind": "projectile", "uid": me}])
+	_check.call(got == ["main", "off"], "off-hand gun: the player's projectile event names the gun that fired (1 main, 2 off); others nothing (%s)" % [got])
+	aim.hits.gun_fired.disconnect(on_fired)
 	vm.free()
 
 
