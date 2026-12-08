@@ -1647,8 +1647,10 @@ func _tab_strip_live() -> void:
 	await _active_live()
 
 
-## Part of _tab_strip_live: a lit hand flare and a switched-on flashlight at the feet are active (CDDA's item::active,
-## the bridge's 9th item_states column): their rows glow and both are pinned in the Active list.
+## Part of _tab_strip_live: an atomic lamp at the feet is active (CDDA's item::active, the bridge's 9th item_states
+## column; CDDA's own SPAWN_ACTIVE turns it on as it is made: a spawned lit flare or flashlight isn't, CDDA's item
+## only starts ticking or temperature items): its row glows and is pinned in the Active list. The same lamp with its
+## cover closed (atomic_lamp_off) is not active: no glow, not pinned.
 func _active_live() -> void:
 	var view: InspectView = _main.inspect
 	var d: Variant = JSON.parse_string(_live.sim().get_snapshot_json(0, 0))   # as sent (the snapshot pads old rows)
@@ -1660,23 +1662,27 @@ func _active_live() -> void:
 		print("  (active items: this bridge sends no item::active column; the pin isn't checked live)")
 		return
 	var tys: Array = []
-	for id: String in ["handflare_lit", "flashlight_on"]:
+	for id: String in ["atomic_lamp", "atomic_lamp_off"]:
 		_cp.item_id.text = id
 		_cp.item_count.value = 1
 		if await _op(_cp.spawn_item, "Spawn " + id) == "":
 			tys.append(_cp.tables.index_of("itype", id))
 	view.open()
-	var uids := {"list": []}
-	var pinned := func() -> bool:
+	var uids := {"on": -1, "off": -1}
+	var seen := func() -> bool:
 		view.rebuild()
-		uids["list"] = tys.map(func(t: int) -> int: return _lying(t).uid if _lying(t) != null else -1)
-		return (uids["list"] as Array).all(func(u: int) -> bool: return view._pin_slots.has(u))
-	var ok := tys.size() == 2 and await _until(pinned, OP_TIMEOUT_MS, false)
-	var glow := (uids["list"] as Array).all(func(u: int) -> bool:
-		return view.row_slot(u) != null and view.row_slot(u).get_node_or_null("Glow") != null)
+		var on: ItemRef = _lying(tys[0]) if tys.size() == 2 else null
+		var off: ItemRef = _lying(tys[1]) if tys.size() == 2 else null
+		uids["on"] = on.uid if on != null else -1
+		uids["off"] = off.uid if off != null else -1
+		return on != null and off != null and view.row_slot(off.uid) != null and view._pin_slots.has(on.uid)
+	var ok := await _until(seen, OP_TIMEOUT_MS, false)
+	var glows := func(u: int) -> bool: return view.row_slot(u) != null and view.row_slot(u).get_node_or_null("Glow") != null
+	var on_lit: bool = glows.call(uids["on"]) and view.is_active(uids["on"])
+	var off_dark: bool = not glows.call(uids["off"]) and not view.is_active(uids["off"]) and not view._pin_slots.has(uids["off"])
 	await _shot("tab_active")
-	_check(ok and glow, "active: a lit hand flare and a switched-on flashlight at the feet glow and are pinned (%s %s)"
-			% [uids["list"], view._pin_slots.keys()])
+	_check(ok and on_lit and off_dark, "active: an atomic lamp at the feet (CDDA makes it lit) glows and is pinned; "
+			+ "the closed one doesn't (%s %s %s %s)" % [uids, on_lit, off_dark, view._pin_slots.keys()])
 	view.close()
 
 
