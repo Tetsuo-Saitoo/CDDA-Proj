@@ -22,13 +22,18 @@ const SNOW := {"precip": 3, "precip_kind": 2, "sight_penalty": 1.3, "light_modif
 const STORM := {"precip": 3, "precip_kind": 1, "sight_penalty": 1.25, "light_modifier": -45, "sun_multiplier": 0.01,
 		"weather_sound": 4, "wind_speed": 8.0, "wind_dir_deg": 270.0}
 
+## What the player holds lit (hold): main / off itype ids and player.held_lights.
+const TORCH := {"main": "flashlight_on", "lights": [[0, 300, 0]]}
+const TORCH_OFF := {"main": "flashlight", "lights": []}
+const TORCH_FLARE := {"main": "flashlight_on", "off": "handflare_lit", "lights": [[0, 300, 0], [1, 240, 1]]}
+
 ## name, env, and optionally: view (first / shoulder / top / outside), yaw and pitch in degrees (first person:
 ## 0 looks north, 90 west), night, move (squares from the mock's player), roof (the player counts as sheltered),
 ## settle (seconds before the picture), flash (a lightning event, pictured at once and again after it), lamp (a
 ## light source on the player's square: CDDA's light falls off around it), turn (game seconds after the mock's turn:
 ## snow lies and the ground gets wet over game time; a shot back at the mock's turn starts afresh), gaze (the eye
 ## tracking effects forced on, WorldLighting.set_gaze: boost, glare about the view's centre, blob [yaw, pitch off the
-## centre in degrees, strength]), zoom (the top view's distance, metres).
+## centre in degrees, strength]), zoom (the top view's distance, metres), hold (lit lights in the hands: _hold).
 const SHOTS := [
 	{"name": "clear", "env": CLEAR, "yaw": 45.0},
 	{"name": "cloudy", "env": CLOUDY, "yaw": 45.0},
@@ -118,6 +123,16 @@ const SHOTS := [
 			"lamp": true},
 	{"name": "basement_south_up", "env": CLEAR, "yaw": 180.0, "pitch": 40.0, "move": Vector3i(53, 37, -1), "roof": true,
 			"lamp": true},
+	# At night with a flashlight, off and then lit (HandLights): the beam from the hand along the view in first person, a lit flare's
+	# glow in the off hand beside it, and from the body's hand along its facing from the shoulder and from above.
+	{"name": "flashlight_off_night", "env": CLEAR, "yaw": 45.0, "pitch": -12.0, "night": true, "lamp": true,
+			"hold": TORCH_OFF},
+	{"name": "flashlight_night", "env": CLEAR, "yaw": 45.0, "pitch": -12.0, "night": true, "lamp": true, "hold": TORCH},
+	{"name": "flashlight_flare_night", "env": CLEAR, "yaw": 45.0, "pitch": -12.0, "night": true, "lamp": true,
+			"hold": TORCH_FLARE},
+	{"name": "flashlight_shoulder_night", "env": CLEAR, "view": "shoulder", "yaw": -135.0, "night": true, "lamp": true,
+			"hold": TORCH},
+	{"name": "flashlight_top_night", "env": CLEAR, "view": "top", "yaw": -135.0, "night": true, "lamp": true, "hold": TORCH},
 ]
 
 var _main: Main
@@ -254,6 +269,8 @@ func _shot(index: int, shot: Dictionary) -> void:
 				copy["parts"] = rows
 			vehicles.append(copy)
 		d["vehicles"] = vehicles
+	if shot.has("hold"):
+		_hold(player, shot["hold"])
 	d["player"] = player
 	if shot.has("pond"):
 		d["submaps"] = _pond(d["submaps"], Vector3i(player["pos"][0], player["pos"][1], player["pos"][2]) + shot["pond"])
@@ -300,6 +317,19 @@ func _shot(index: int, shot: Dictionary) -> void:
 	else:
 		await _save(index, shot["name"])
 	_main.world.lighting.set_gaze(0.0, 0.0, Vector3.FORWARD, [])
+
+
+## The player holds `hold` (a shot's hold: main / off itype ids and their held_lights rows).
+func _hold(player: Dictionary, hold: Dictionary) -> void:
+	var t := _main.world.tables
+	var items := []
+	if hold.has("main"):
+		player["wielded"] = t.index_of("itype", hold["main"])
+		items.append([9001, player["wielded"], 0, -1, Snapshot.CARRIED_WIELDED])
+	if hold.has("off"):
+		items.append([9002, t.index_of("itype", hold["off"]), 0, -1, Snapshot.CARRIED_OFFHAND])
+	player["items"] = items
+	player["held_lights"] = hold.get("lights", [])
 
 
 ## A light source on square `at`: 60 there, 8 less per square away (CDDA light levels), on that level.

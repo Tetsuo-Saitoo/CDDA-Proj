@@ -397,7 +397,7 @@ func _ready() -> void:
 	viewmodel.flashes = hud_settings.weather_flash   # muzzle flashes follow the flash setting
 	viewmodel.left_handed = hud_settings.left_handed()   # a left-hander's gun rests on the left
 	fp.add_child(viewmodel)
-	aim.shot_went.connect(viewmodel.kick)   # a round CDDA fired: recoil and muzzle flash
+	aim.hits.gun_fired.connect(_gun_fired)   # a round of a held gun went off: that gun's recoil and muzzle flash
 	aim.hits.misfired.connect(viewmodel.click)   # a trigger pull with no round: a dry click
 	off_viewmodel = WeaponViewmodel.new()   # the off hand's gun (Snapshot.player_offhand_gun), on the other side
 	off_viewmodel.name = "OffViewmodel"
@@ -405,7 +405,6 @@ func _ready() -> void:
 	off_viewmodel.flashes = hud_settings.weather_flash
 	off_viewmodel.left_handed = hud_settings.left_handed()
 	fp.add_child(off_viewmodel)
-	aim.off_shot_went.connect(off_viewmodel.kick)   # an answer fired it (FIRE aiming it, FIRE_OTHER): its own kick
 	aim.hits.player_hurt.connect(hurt_cue.hurt)   # damage to the player: a red edge, fading
 	_set_view(start_view(_args, hud_settings.view))
 	_boot_log("client set up")
@@ -525,6 +524,7 @@ func _shown(snap: Snapshot, n: int, t0: int) -> void:
 	vehicles_view.apply(snap, world)
 	_driving_view(snap.player_driving)
 	player_body.apply(snap, world.tables)
+	world.lighting.hands.show_plan(HandLights.plan_of(snap, world.tables))   # a lit flashlight's beam, a flare's glow
 	inspect.refresh()
 	hud_data.update(snap, world.tables)
 	character_data.update(hud_data, snap, world.tables)
@@ -695,6 +695,24 @@ func _place_player_body() -> void:
 	else:
 		player_body.rotation = Vector3(0, yaw, 0)
 	player_body.visible = own or world.snapshot.player_pos.z <= world.things_z_max()
+
+
+## Where the hands' lights (HandLights) come from: the controllers in VR, the viewmodels in first person, the
+## body's hands in the other views (peeking too) while the body is shown; nowhere otherwise.
+func _place_hand_lights() -> void:
+	var own_view := _fp_active() and view_mode == "first" and world.snapshot != null \
+			and world.snapshot.player_peeking_from == null
+	for h in [Snapshot.HAND_MAIN, Snapshot.HAND_OFF]:
+		var xf: Variant = null
+		if vr != null:
+			var c := vr.main_ctrl() if h == Snapshot.HAND_MAIN else vr.off_ctrl()
+			# the aim pose (beam along -Z); a controller that lost tracking keeps its last pose
+			xf = c.global_transform if c != null and c.get_is_active() and get_viewport().use_xr else null
+		elif own_view:
+			xf = (viewmodel if h == Snapshot.HAND_MAIN else off_viewmodel).global_transform
+		elif player_body.visible:
+			xf = HandLights.body_hand(player_body, h, hud_settings.left_handed())
+		world.lighting.hands.place(h, xf)
 
 
 func _fp_active() -> bool:
@@ -1352,7 +1370,6 @@ func _on_live_request(req: Dictionary) -> void:
 
 func _on_request_answered(a: Dictionary) -> void:
 	var act: Variant = a.get("action")
-	aim.on_answer(a)   # a shot of a gun CDDA flies none for (the off hand's, FIRE_OTHER): its viewmodel kicks
 	if act == "FIRE_OTHER":
 		_aim_other_done = true   # the other gun fired (its let go, or a key): not again from that press
 	if _aim_hold and not _aim_shot and act is String and act != "" and not act in AIM_KEEPS:
@@ -2032,6 +2049,13 @@ func _wielded_name() -> String:
 		return "nothing"
 	var d: IdTables.Def = world.tables.def_at("itype", idx) if world.tables != null else null
 	return CddaText.plain(d.name).left(60) if d != null and d.name != "" else "item #%d" % idx
+
+
+## HitFeedback.gun_fired: the gun that fired kicks (the main hand's or the off hand's viewmodel).
+func _gun_fired(hand: String) -> void:
+	var vm: WeaponViewmodel = off_viewmodel if hand == "off" else viewmodel if hand == "main" else null
+	if vm != null:
+		vm.kick()
 
 
 func _update_aim() -> void:
@@ -2924,6 +2948,7 @@ func _process(_delta: float) -> void:
 	_carry_look()
 	_hide_own_marks()
 	_place_player_body()
+	_place_hand_lights()
 	_update_look_line()
 	var eyes := Compass.heading_of(_view().global_basis)
 	if not is_nan(_stir_heading):   # a turn: held liquids lean against it (the player's, not a chase camera's)

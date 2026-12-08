@@ -44,8 +44,6 @@ extends Node3D
 signal fired
 ## A round went off (see above): recoil and muzzle flash.
 signal shot_went
-## The off hand's gun fired (on_answer: CDDA flies no shots for it, so the answer that fires it says so).
-signal off_shot_went
 
 const MARKER_COLOR := Color(1.0, 0.2, 0.15)
 const AIM_KEEP_MS := 60000        # a kept aim answers shot requests this long after the trigger pull
@@ -98,7 +96,6 @@ var shown_dispersion := 0.0       # dispersion while a fire-mode target request 
 var _sim_rolls := false           # the last target request had `dispersion`: shot requests will follow FIRE
 var _wielded_fires := true        # the last target request fires the wielded gun (`weapon_wielded`)
 var aimed_hand := ""              # the last target request's aimed gun (`hand`: "main" / "off"; "" none: a throw, a turret)
-var other_hand := ""              # and the other held gun's (`other.hand`), "" when it names none
 var _tracers := 0
 # the technique the last swing answer called, until that swing's attack event: {uid, family, time msec}, or {}
 var _last_call := {}
@@ -274,9 +271,8 @@ func on_fire(cam: Camera3D, mouse: Vector2, captured: bool) -> bool:
 			if TargetRequestWidget.is_attack_mode(t.mode):
 				fired.emit()
 				# plain FIRE: no shot request will tell, so kick now; a misfire on this rare fallback
-				# (no gun def, nothing flown) still clicks after it. The off hand's gun kicks by on_answer instead.
-				if aimed_hand != "off":
-					shot_went.emit()
+				# (no gun def, nothing flown) still clicks after it
+				shot_went.emit()
 				shot_aim = {}   # a new trigger pull replaces the kept aim
 			t.fire()
 	else:
@@ -547,19 +543,6 @@ func _swing_answer(req: Dictionary) -> Dictionary:
 	return answer
 
 
-## Called by main.gd with every answer sent: one that fires a held gun CDDA flies no shots for kicks it. FIRE on a
-## request aiming the off hand's gun, or FIRE_OTHER with the off hand's as the other one: off_shot_went;
-## FIRE_OTHER with the main hand's as the other one: shot_went (no shot requests follow that answer). The main
-## gun's own FIRE kicks through its shot requests (or handle_event's plain FIRE), as before.
-func on_answer(a: Dictionary) -> void:
-	var act: Variant = a.get("action")
-	var hand := aimed_hand if act is String and act == "FIRE" else other_hand if act is String and act == "FIRE_OTHER" else ""
-	if hand == "off":
-		off_shot_went.emit()
-	elif hand == "main" and act == "FIRE_OTHER":
-		shot_went.emit()
-
-
 ## Called by main.gd for every live request before it shows. `target`: remembers its `dispersion` and
 ## `weapon_wielded`, returns {}.
 ## `shot` (one projectile CDDA fires after a client-flown FIRE): the answer to send right away, no UI:
@@ -577,9 +560,6 @@ func on_request(req: Dictionary) -> Dictionary:
 		# old bridges don't say: the wielded gun fires; anything but true says it doesn't
 		_wielded_fires = not req.has("weapon_wielded") or (req["weapon_wielded"] is bool and req["weapon_wielded"])
 		aimed_hand = GunModes.aimed_hand(req)
-		var o: Variant = req.get("other")
-		var oh: Variant = (o as Dictionary).get("hand") if o is Dictionary else null
-		other_hand = oh if GunModes.valid_hand(oh) and oh != aimed_hand else ""
 		return {}
 	if kind == "swing":
 		return _swing_answer(req)
