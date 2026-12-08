@@ -910,13 +910,14 @@ static func menus_to_panel(panel: Control, menus: Array, k: float) -> void:
 			PanelFit.apply(m, k)
 
 
-## Opens a menu by name for a view without keys (the VR menu's rows): "keys" the F1 menu, "inventory" the Tab
+## Opens a menu by name for a view without keys (the VR menu's rows): "keys" the F1 menu's key list, "options" its
+## Options page (the title menu's Options button), "inventory" the Tab
 ## view (when it may open: in the main loop, nothing else up). True when it is open now.
 func open_ui(which: String) -> bool:
 	match which:
-		"keys":
+		"keys", "options":   # the VR menu's Keys row: the key list, as before the Options page; the title menu: Options
 			if not key_menu.visible and not inspect.visible:
-				_open_key_menu()
+				_open_key_menu(KeyMenu.PAGE_KEYS if which == "keys" else KeyMenu.PAGE_OPTIONS)
 			return key_menu.visible
 		"inventory":
 			if not inspect.visible and _can_inspect():
@@ -1097,7 +1098,7 @@ func _show_main_menu(data_dir: String, user_dir: String) -> void:
 	main_menu.load_game.connect(func(w: String, sv: String) -> void:
 		_menu_started(center, live.start_load(data_dir, user_dir, w, sv)))
 	main_menu.quit_requested.connect(_quit)
-	main_menu.options_requested.connect(func() -> void: open_ui("keys"))
+	main_menu.options_requested.connect(func() -> void: open_ui("options"))
 	_boot_log("main menu")
 	main_menu.test_range_requested.connect(func() -> void:
 		key_menu.cheats_forced = true   # cheats are always allowed in the range
@@ -2814,10 +2815,11 @@ func back_event(event: InputEvent) -> bool:
 	return true
 
 
-func _open_key_menu() -> void:
+## The game menu (Esc with nothing open, F1): its Options page; `page` KeyMenu.PAGE_KEYS for the key list.
+func _open_key_menu(page := "") -> void:
 	camera.set_process_unhandled_input(false)
 	fp.set_process_unhandled_input(false)
-	key_menu.open()
+	key_menu.open(page)
 
 
 func _on_key_menu_closed() -> void:

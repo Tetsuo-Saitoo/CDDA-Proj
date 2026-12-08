@@ -619,14 +619,20 @@ func _small_window_live() -> void:
 		var last_row := rows_box.get_child(rows_box.get_child_count() - 1) as Control
 		var last_key: Button = (km._buttons[InputActions.ACTIONS[-1][0]] as Array)[0]
 		ss.scroll_vertical = int(rows_box.size.y)
-		km._scroll.ensure_control_visible(last_key)
 		await _frames(3)
 		var row_seen: bool = ss.get_global_rect().grow(1.0).encloses(
 				Rect2(last_row.global_position + Vector2(0.0, last_row.size.y - 4.0), Vector2(4.0, 4.0)))
+		var ss_h := ss.size.y
+		if km.has_method("show_page"):   # the Options page and the key list are pages of their own
+			km.call("show_page", "keys")
+			await _frames(3)
+			off.append_array(lt.outside(km, win))
+		km._scroll.ensure_control_visible(last_key)
+		await _frames(3)
 		var key_seen: bool = km._scroll.get_global_rect().grow(1.0).encloses(last_key.get_global_rect())
-		_check(km.visible and off.is_empty() and ss.size.y >= 60.0 and km._scroll.size.y >= 60.0 and row_seen and key_seen,
+		_check(km.visible and off.is_empty() and ss_h >= 60.0 and km._scroll.size.y >= 60.0 and row_seen and key_seen,
 				"layout %s: F1 fits the window; its settings (%.0f px shown of %.0f) scroll to their last row and its keys (%.0f px shown) to the last key (outside the window: %s; row %s, key %s)"
-				% [tag, ss.size.y, rows_box.size.y, km._scroll.size.y, off.slice(0, 3), row_seen, key_seen])
+				% [tag, ss_h, rows_box.size.y, km._scroll.size.y, off.slice(0, 3), row_seen, key_seen])
 		# Key help off: one short line
 		kh.button_pressed = false   # as a click: saved, and the text follows
 		var off_saved := _cfg_bool(path, "hud", "key_help", false)
@@ -688,6 +694,44 @@ func _small_window_live() -> void:
 func _frames(n: int) -> void:
 	for i in n:
 		await process_frame
+
+
+## The game menu Esc just opened (lead-ui's Options page; skipped, said so, on a client without it) shows its
+## Options page; the arrow keys pick Gameplay > Door drag (the third row) and Right changes it, saved at once in this
+## run's hud.cfg ([controls] drag_turns_view, beside drag_view_v); Right again puts it back.
+func _options_by_keys() -> void:
+	var km := _main.key_menu
+	var opts := km.get("options") as Node
+	var pick := km.get("drag_view_pick") as OptionButton
+	if opts == null or pick == null or not km.has_method("showing_options"):
+		print("  (no Options page in this client: not checked)")
+		return
+	var on_page: bool = km.visible and km.call("showing_options")
+	var arrow := func(code: Key) -> InputEventKey:
+		var k := InputEventKey.new()
+		k.keycode = code
+		k.physical_keycode = code
+		k.pressed = true
+		return k
+	for i in 80:   # to the first row, wherever an earlier check left the pick
+		if (opts.call("rows") as Array).find(opts.get("picked")) == 0:
+			break
+		root.push_input(arrow.call(KEY_UP))
+	root.push_input(arrow.call(KEY_DOWN))
+	root.push_input(arrow.call(KEY_DOWN))
+	var on_row: bool = opts.call("picked_value") == pick
+	var path: String = UserFiles.at(km.hud_path)
+	var was: bool = _main.hud_settings.drag_turns_view
+	root.push_input(arrow.call(KEY_RIGHT))
+	await _frames(2)
+	var flipped: bool = _main.hud_settings.drag_turns_view == not was and _cfg_bool(path, "controls", "drag_turns_view", not was)
+	var shown: String = opts.call("value_text", pick)
+	root.push_input(arrow.call(KEY_RIGHT))
+	await _frames(2)
+	_check(on_page and on_row and flipped and _main.hud_settings.drag_turns_view == was
+			and _cfg_bool(path, "controls", "drag_turns_view", was) and km.visible,
+			"Esc's menu opens on Options; Down x2 picks Door drag, Right sets \"%s\" (saved under [controls]), Right again puts it back (page %s, row %s, flipped %s)"
+			% [shown, on_page, on_row, flipped])
 
 
 ## Whether the settings file at `path` has [section] `key` saved as the bool `want`.
@@ -1171,6 +1215,7 @@ func _esc_live() -> void:
 	root.push_input(_esc_key())
 	await create_timer(0.1).timeout
 	var menu_up: bool = _main.key_menu.visible
+	await _options_by_keys()
 	root.push_input(_esc_key())
 	await create_timer(0.1).timeout
 	_check(menu_up and not _main.key_menu.visible, "Esc with nothing open shows the F1 menu; Esc again closes it")
