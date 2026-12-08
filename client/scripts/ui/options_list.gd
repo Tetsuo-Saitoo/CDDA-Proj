@@ -11,8 +11,10 @@ extends VBoxContainer
 ## as move / change / accept. Each change goes through the control's own signal (toggled, item_selected,
 ## value_changed, pressed), so the owner's handler saves it as it would a click.
 
-const NAME_MIN_W := 250.0
-const VALUE_W := 300.0       # the value column: the same width on every row
+const NAME_MIN_W := 150.0   # the name wraps down to this (a narrow window, a big menu size)
+const VALUE_W := 240.0       # the value column: the same width on every row
+const MAX_MIN_W := 480.0     # the page's whole minimum width stays under this (ui_tests)
+const REPEAT_GAP_MS := 250   # a change in the same direction this soon after the last: a held stick repeating
 const NUMBER_TEXT_W := 56.0  # a number's value text beside its slider
 const HEADING := Color(1.0, 0.75, 0.3)
 const PICKED_BG := Color(1.0, 0.8, 0.35, 0.2)
@@ -25,6 +27,7 @@ var picked: Control = null
 var _info := {}        # row -> {kind, value: Control, name: Label, texts, step}
 var _row_of := {}      # value control -> its row
 var _sections := {}    # section name -> the box its rows go in
+var _last_change := {"step": 0, "at": -100000}   # change_repeating: the last one
 var _plain := StyleBoxFlat.new()
 var _lit := StyleBoxFlat.new()
 
@@ -171,13 +174,17 @@ func move(step: int) -> void:
 
 ## Left / Right (`step` -1 / 1) on the picked row: a switch flips, a choice steps round, a number steps (stopping at its
 ## ends), a button presses (Right only). Nothing picked yet: picks the first row. A greyed-out row doesn't change.
-func change(step: int) -> void:
+## `held`: a repeat of a held key or stick: only a number steps on (a switch or choice changes once per press, not
+## on and off at the repeat rate: each change is saved and may reset the window or the clock).
+func change(step: int, held := false) -> void:
 	if picked == null:
 		move(0)
 		return
 	var i: Dictionary = _info[picked]
 	var v: Control = i["value"]
 	if v is BaseButton and (v as BaseButton).disabled:
+		return
+	if held and int(i["kind"]) != NUMBER:
 		return
 	match int(i["kind"]):
 		SWITCH:
@@ -203,6 +210,15 @@ func change(step: int) -> void:
 				(v as Button).pressed.emit()
 
 
+## change() from a source that repeats without saying so (the VR panel's stick: ui_left / ui_right every
+## VrPanel.REPEAT_S while held): the same direction again within REPEAT_GAP_MS counts as held.
+func change_repeating(step: int) -> void:
+	var now := Time.get_ticks_msec()
+	var held: bool = int(_last_change["step"]) == signi(step) and now - int(_last_change["at"]) < REPEAT_GAP_MS
+	_last_change = {"step": signi(step), "at": now}
+	change(step, held)
+
+
 ## Enter / Space / A on the picked row: a switch flips, a choice goes to the next, a number steps up, a button presses.
 func accept() -> void:
 	change(1)
@@ -219,9 +235,9 @@ func handle_key(k: InputEventKey) -> bool:
 		KEY_DOWN:
 			move(1)
 		KEY_LEFT:
-			change(-1)
+			change(-1, k.echo)
 		KEY_RIGHT:
-			change(1)
+			change(1, k.echo)
 		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
 			if not k.echo:
 				accept()

@@ -697,7 +697,7 @@ func _frames(n: int) -> void:
 		await process_frame
 
 
-## The game menu Esc just opened (lead-ui's Options page; skipped, said so, on a client without it) shows its
+## The game menu Esc just opened shows its
 ## Options page; the arrow keys pick Gameplay > Door drag (the third row) and Right changes it, saved at once in this
 ## run's hud.cfg ([controls] drag_turns_view, beside drag_view_v); Right again puts it back.
 func _options_by_keys() -> void:
@@ -705,7 +705,7 @@ func _options_by_keys() -> void:
 	var opts := km.get("options") as Node
 	var pick := km.get("drag_view_pick") as OptionButton
 	if opts == null or pick == null or not km.has_method("showing_options"):
-		print("  (no Options page in this client: not checked)")
+		_check(false, "options page: the game menu has its Options page and the Door drag choice")
 		return
 	var on_page: bool = km.visible and km.call("showing_options")
 	var arrow := func(code: Key) -> InputEventKey:

@@ -412,6 +412,7 @@ func _slider(section: String, title: String, limits: Vector2, step: float, value
 	s.min_value = limits.x
 	s.max_value = limits.y
 	s.step = step
+	s.scrollable = false   # the wheel scrolls the long Options list, not a slider passing under the pointer
 	s.custom_minimum_size = Vector2(110, 0)
 	s.value = value
 	options.add_row(section, title, tip, s, shown, OptionsList.ON_OFF, key_step)
@@ -900,7 +901,7 @@ func take(event: InputEvent) -> bool:
 			elif act in [&"ui_up", &"ui_down"]:
 				options.move(o)
 			else:
-				options.change(o)
+				options.change_repeating(o)   # (the VR stick repeats these while held)
 			return true
 		if act != &"ui_cancel":
 			return false

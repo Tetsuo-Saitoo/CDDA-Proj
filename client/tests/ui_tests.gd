@@ -1380,13 +1380,61 @@ func _test_options() -> void:
 	menu.free()
 
 
-## "Time passes..." while the game asks nothing (a long wait or sleep sends no snapshot until it is over).
+## Options page, held keys and narrow windows: a held arrow (key repeats) or the VR stick's repeats step a number on but
+## flip a switch or step a choice once only; the wheel over a slider doesn't change it; the page fits MAX_MIN_W.
+func _test_options_repeat(root: Node) -> void:
+	var dir := preload("res://tests/test_dir.gd")
+	var hs := HudSettings.new()
+	var m := KeyMenu.new()
+	m.save_path = dir.path("options_repeat_keys.json")
+	m.add_hud_settings(hs, dir.path("hud_options_repeat.cfg"))
+	root.add_child(m)
+	m.open()
+	var o := m.options
+	var key := func(code: Key, echo: bool) -> InputEventKey:
+		var k := InputEventKey.new()
+		k.keycode = code
+		k.physical_keycode = code
+		k.pressed = true
+		k.echo = echo
+		return k
+	var row_of := func(c: Control) -> Control:
+		var n: Node = c
+		while n != null and not o._info.has(n):
+			n = n.get_parent()
+		return n
+	o.picked = row_of.call(m.invert_check)
+	var inv0: bool = m.invert_check.button_pressed
+	o.handle_key(key.call(KEY_RIGHT, false))
+	var once: bool = m.invert_check.button_pressed != inv0
+	for i in 5:
+		o.handle_key(key.call(KEY_RIGHT, true))   # held: the OS repeats it
+	var stayed: bool = m.invert_check.button_pressed != inv0
+	o.picked = row_of.call(m.look_slider)
+	var look0: float = m.look_slider.value
+	o.handle_key(key.call(KEY_LEFT, false))
+	o.handle_key(key.call(KEY_LEFT, true))
+	var stepped: bool = m.look_slider.value < look0
+	o.picked = row_of.call(m.invert_check)
+	var inv1: bool = m.invert_check.button_pressed
+	for i in 4:
+		o.change_repeating(1)   # the VR stick held: ui_right every 0.12 s (here at once)
+	var vr_once: bool = m.invert_check.button_pressed != inv1
+	_check.call(once and stayed and stepped and vr_once and not m.look_slider.scrollable,
+			"options page: a held arrow or stick flips a switch once but steps a number on; the wheel scrolls past "
+			+ "sliders (%s %s %s %s)" % [once, stayed, stepped, vr_once])
+	var w := o.get_combined_minimum_size().x
+	_check.call(w <= OptionsList.MAX_MIN_W, "options page: fits a narrow window (%d px wide at least)" % w)
+	m.free()
+
+
 ## The game menu's Options page (Esc with nothing open, or F1: main.gd _open_key_menu): every setting the old F1 boxes
 ## had is a row "name  value" in its section; the arrows, Enter, the pad and the VR stick pick and change rows, each
 ## change saved under the setting's own hud.cfg key; Gameplay > Door drag is a named choice (keep the view still by
 ## default); the Keys page is a row or a button away; VR's Keys row (open with PAGE_KEYS) still opens the key list.
 func _test_options_page(root: Node) -> void:
 	print("ui: options page")
+	_test_options_repeat(root)
 	var dir := preload("res://tests/test_dir.gd")
 	var path: String = dir.path("hud_options_page.cfg")
 	var hs := HudSettings.new()
@@ -1519,6 +1567,7 @@ func _test_options_page(root: Node) -> void:
 	h.free()
 
 
+## "Time passes..." while the game asks nothing (a long wait or sleep sends no snapshot until it is over).
 func _test_busy_note() -> void:
 	var a := BusyNote.AFTER_MS
 	var d := BusyNote.DOT_MS

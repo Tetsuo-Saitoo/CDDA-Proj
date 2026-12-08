@@ -6,7 +6,7 @@ extends Node3D
 ## (KeyMenu) to rebind them. Command line, after `--`: --view=first|outside --snapshot=<path>
 ## --ids=<id tables path> --view-z=<z> --no-roofs --camera=<x>,<y>,<z>,<yaw_deg>,<pitch_deg> (Godot metres,
 ## fly camera; starts outside unless --view says otherwise) --screenshot=<png> (save one frame, quit)
-## --keys (start with the key menu open) --creatures=snap (creatures jump from square to square instead of
+## --keys (start with the game menu open, on its Options page) --creatures=snap (creatures jump from square to square instead of
 ## walking) --demo-creatures (mock town: monsters and an NPC near the player that walk and attack).
 ## --no-light: no darkening by CDDA's light and night (WorldLighting, block C6).
 ## --live plays CDDA through the bridge instead (--cdda=<absolute dir> overrides ../cdda), starting at CDDA's main
