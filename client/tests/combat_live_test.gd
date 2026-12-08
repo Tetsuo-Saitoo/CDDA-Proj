@@ -397,8 +397,11 @@ func _aimed_off_shot(off_gun: Callable, main_gun: Callable, target: Vector3i) ->
 	tw.press(i)
 	await _until(func() -> bool: return off_gun.call() < o0, OP_TIMEOUT_MS, false)
 	await _until(func() -> bool: return off_vm.kicks > k0[1], 2000, false)
-	if await _until(_main.request_ui.is_showing, 2000, false):
-		root.push_input(_esc_key())   # CDDA aims on after the shot
+	# CDDA aims on after the shot (unless the client's late cancel closed it): Esc only for a target request still up
+	if await _until(func() -> bool: return _main.request_ui.target_widget() != null, 2000, false) \
+			and _main.request_ui.target_widget() != null:
+		root.push_input(_esc_key())
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
 	_check(o0 - off_gun.call() == 1 and main_gun.call() == m0 and off_vm.kicks == k0[1] + 1 and vm.kicks == k0[0],
 			"two guns: the 19's aim-and-shoot (AIMED_SHOT) kicks the 19 once when it fires, not the 17 (19 %d -> %d, "
 			% [o0, off_gun.call()] + "kicks 17 %d -> %d, 19 %d -> %d)" % [k0[0], vm.kicks, k0[1], off_vm.kicks])
@@ -406,8 +409,9 @@ func _aimed_off_shot(off_gun: Callable, main_gun: Callable, target: Vector3i) ->
 	_live.queue_action("fp3d_stow_off")
 	var stowed := func() -> bool: return off_gun.call() == -1 and _in_loop()
 	_check(await _until(stowed, OP_TIMEOUT_MS, true), "two guns: the 19 put away (the off hand free again)")
-	await process_frame
-	_check(off_vm.shape == "", "two guns: the off hand's gun no longer drawn (%s)" % off_vm.shape)
+	var undrawn := await _until(func() -> bool: return off_vm.shape == "", 2000, false)
+	_check(undrawn and not _main.request_ui.is_showing(),
+			"two guns: the off hand's gun no longer drawn (%s; a panel open: %s)" % [off_vm.shape, _main.request_ui.is_showing()])
 
 
 ## R with a gun wielded (CDDA's first magazine if it asks); true once it holds more rounds than before.
