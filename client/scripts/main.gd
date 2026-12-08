@@ -2036,8 +2036,10 @@ func _update_aim() -> void:
 	aim.gaze_throw = hud_settings.eye_on("throw_look")   # F1 > Eye tracking; off with the tracker switch (opt-in)
 	aim.update(get_viewport().get_camera_3d(), Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 	var t := request_ui.target_widget()
-	var attack := t != null and TargetRequestWidget.is_attack_mode(t.mode)
-	var off_aims := attack and aim.aimed_hand == "off"   # the request aims the off hand's gun: it comes up instead
+	var held := _hand_gun_up()
+	var attack := (t != null and TargetRequestWidget.is_attack_mode(t.mode)) or held != ""
+	# the request aims the off hand's gun: it comes up instead (between a hand's AIM steps: that button's gun)
+	var off_aims := attack and (aim.aimed_hand if t != null else held) == "off"
 	viewmodel.aimed = attack and not off_aims
 	viewmodel.sway_arcmin = 0.0 if off_aims else aim.shown_dispersion
 	viewmodel.visible = _fp_active() and view_mode == "first" and not vise_bench.clamped()   # V2: the gun is in the vise
@@ -2050,6 +2052,15 @@ func _update_aim() -> void:
 	viewmodel.set_faults(world.snapshot.player_gun.get("faults", []) if world.snapshot != null else [])
 	viewmodel.suppressed = world.snapshot != null and world.snapshot.player_gun.get("suppressed", false) == true
 	viewmodel.set_mods(GunMods.mods_of(world.snapshot.player_gun if world.snapshot != null else null))
+
+
+## The hand ("main" / "off") whose gun a hand button aims now, "" for none: held, its shot not out yet (or the other
+## gun still held to fire from that aim), not cut short. Its gun stays up between CDDA's target requests: each AIM
+## step answers one and the next comes a moment later (the gun flickered down in between: the user, 2026-12-07).
+func _hand_gun_up() -> String:
+	if vr != null or not _aim_hold or (_aim_shot and not _aim_next and _aim_other_done) or _aim_cut():
+		return ""
+	return _button_hand(_aim_button)
 
 
 ## Eye tracking 7: a few times a second, EyePause decides from the gaze (looking at the screen or not) and the sim's

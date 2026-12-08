@@ -2,7 +2,7 @@
 
 - 2026-12-08 — FP3D quick-start and test worlds keep their marker through CDDA's world reset at a last death, so the next start reuses them; the range test made a new `fp3d-range-N` every run until it ran out at 99. Range test "death: the reset world keeps FP3D's marker".
 - 2026-12-07 — Light from held items (lead-bridge, for lead-world's flashlight beam): the snapshot's `player.held_lights` gives each hand's light as CDDA counts it (a lit torch 60, a charged flashlight, none for a dead one) and marks flames. `item_states` rows gain an `active` column (lead-ui's Tab pin): what CDDA has on, lit or armed, not food kept for its temperature. Sim test "held lights".
-
+- 2026-12-07 — From the user's play: dragging a door now keeps the view still by default (F1 can turn it back on); the gun no longer flickers while RMB is held to aim; an item dropped on an empty hand's "(empty)" line in the Tab view goes to that hand (a flare meant for the off hand went to the main hand). Every kind of one-handed item was checked into the off hand.
 - 2026-12-04 — A gun held in the off hand is now drawn in first person on the flat screen, on the other side from the main gun, and kicks on its own when it fires (LMB, or let go after both aim); aiming it brings it to the middle. Changing the main hand in F1 now moves the guns at once. VR unchanged. Client and live combat tests pass on Windows and Linux; checked on a real screen.
 
 - 2026-12-04 — Target requests in Godot now carry `gun_mode` and `other.gun_mode` (the GDExtension left them out); the off-hand gun in the snapshot skips a lone gunmod.

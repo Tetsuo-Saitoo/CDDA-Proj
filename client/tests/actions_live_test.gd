@@ -128,6 +128,7 @@ func _run() -> void:
 		_hud_live()
 		await _hands_live()
 		await _consume_live()
+		await _off_hand_drag_live()
 		_classic_live()
 		await _character_live()
 		await _compass_live()
@@ -1455,6 +1456,187 @@ func _hands_live() -> void:
 	var empty := func() -> bool: return _main.hud_data.held.get("off") == null
 	_check(await _until(empty, OP_TIMEOUT_MS, false), "Shift+H puts it away: the off hand is empty (%s)"
 			% [_main.hud_data.held.get("off")])
+
+
+## The off hand takes any item CDDA counts as one-handed (ALWAYS_TWOHAND or too heavy for the arms: the user,
+## 2026-12-07, after a hand flare wouldn't go; no list by kind). One of each kind: a tool, lights (a hand flare, a lit
+## one, a flashlight, a lit one), food, a drink (the kit's bottle of water), a container, a magazine, a book, a melee
+## weapon, a gun, a shirt not worn. Each (spawned at the feet, but the drink) is dragged in the Tab view from the
+## nearby column onto the Hands column's off hand (a take), put away (Shift+H), found in H's list of what the off hand
+## may hold, then dragged from the inventory onto the off hand again (a hold) and put away. A refusal is reported
+## with CDDA's words. What the main hand holds stays.
+const OFF_KINDS := [["tool", "hammer"], ["light", "handflare"], ["light", "handflare_lit"], ["light", "flashlight"],
+		["light", "flashlight_on"], ["food", "apple"], ["drink", "bottle_plastic"], ["container", "backpack"],
+		["magazine", "glockmag_10"], ["book", "mag_news"], ["melee", "knife_combat"], ["gun", "glock_19"],
+		["clothing", "tshirt"]]
+
+
+func _off_hand_drag_live() -> void:
+	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing()
+	var why: Array = []
+	var on_refused := func(_it: ItemRef, op: String, reason: String) -> void: why.append("%s: %s" % [op, reason])
+	_main.item_actions.refused.connect(on_refused)
+	await _until(in_loop, ASK_TIMEOUT_MS, false)
+	if _off_item() != null:
+		await _stow_off()
+	var main0: Variant = _main.hud_data.held.get("main")
+	# an empty main hand: else the Hands column's free hand is the off hand, and a drop beside the off hand's slot
+	# would pass too
+	_check(main0 == null and _off_item() == null, "off hand: the drags start with both hands empty (main: %s)"
+			% [_cp.tables.def_at("itype", (main0 as ItemRef).type).name if main0 is ItemRef else "empty"])
+	var refused: Array = []
+	for k: Array in OFF_KINDS:
+		var ty := _cp.tables.index_of("itype", k[1])
+		if ty < 0:
+			print("  (no %s in this game's data)" % k[1])
+			continue
+		if _off_item() != null and not await _stow_off():   # the last kind still in it: each kind starts empty
+			_check(false, "off hand: emptied before the %s (still holds a %s)" % [k[1],
+					_cp.tables.def_at("itype", _off_item().type).name])
+			break
+		var paths := ["carried"] if k[0] == "drink" else ["nearby", "carried"]   # the drink: the kit's, carried
+		if k[0] != "drink":
+			_cp.item_id.text = k[1]
+			_cp.item_count.value = 1
+			if await _op(_cp.spawn_item, "Spawn " + k[1]) != "":
+				_check(false, "off hand: a %s at the feet" % k[1])
+				continue
+		var res := []
+		for from: String in paths:
+			why.clear()
+			var got := await _drag_off(ty, from)
+			res.append("%s %s" % [from, "held" if got == "" else got])
+			if got != "":
+				break
+			var away := await _stow_off()
+			if not away:
+				res.append("not put away (%s)" % [why])
+				break
+			if from == "nearby" or k[0] == "drink":
+				var listed := await _in_hold_list(ty)
+				res.append("H's list: %s" % ("has it" if listed else "NOT listed"))
+				if not listed:
+					break
+		if k[0] != "drink":
+			await _drop_spawned(ty)   # off the inventory again: the later checks see the kit as it was
+		var ok := res.all(func(s: String) -> bool: return s.ends_with("held") or s.ends_with("has it"))
+		if not ok:
+			refused.append("%s (%s): %s" % [k[0], k[1], res])
+		_check(ok, "off hand: a %s (%s) dragged in from the ground and from the inventory, and listed by H (%s)"
+				% [k[0], k[1], res])
+	var main1: Variant = _main.hud_data.held.get("main")
+	_check((main1 as ItemRef).uid == (main0 as ItemRef).uid if main0 is ItemRef and main1 is ItemRef else main0 == main1,
+			"off hand: the main hand still holds what it held (refused kinds: %s)" % [refused])
+	_main.item_actions.refused.disconnect(on_refused)
+
+
+## The off hand's item, null for none.
+func _off_item() -> ItemRef:
+	var o: Variant = _main.hud_data.held.get("off")
+	return o if o is ItemRef else null
+
+
+## Drops one carried item of itype `ty` (in no hand, not worn) on the player's square and waits until it is gone
+## from the inventory; a failure is only printed (it tidies up after a check, it isn't one).
+func _drop_spawned(ty: int) -> void:
+	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing()
+	await _until(in_loop, ASK_TIMEOUT_MS, false)
+	var count := func() -> int:
+		return _main.hands.picker.carried().filter(func(r: ItemRef) -> bool: return r.type == ty).size()
+	var it: ItemRef = null
+	for r in _main.hands.picker.carried():
+		if r.type == ty and not r.is_wielded() and not r.is_off_hand() and not r.is_worn():
+			it = r
+			break
+	var before: int = count.call()
+	var sq: Variant = _main.hands.world.snapshot.player_pos if _main.hands.world.snapshot != null else null
+	if it == null or not sq is Vector3i or not _main.item_actions.drop(it, sq):
+		print("  (couldn't drop the %s again)" % _cp.tables.def_at("itype", ty).name)
+		return
+	if not await _until(func() -> bool: return count.call() < before and in_loop.call(), OP_TIMEOUT_MS, false):
+		print("  (the %s is still carried)" % _cp.tables.def_at("itype", ty).name)
+
+
+## Shift+H: true once the off hand is empty again and the game idle.
+func _stow_off() -> bool:
+	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing()
+	await _until(in_loop, ASK_TIMEOUT_MS, false)
+	root.push_input(_key_of(&"stow_off"))
+	return await _until(func() -> bool: return _off_item() == null and in_loop.call(), OP_TIMEOUT_MS, false)
+
+
+## The Tab view open, the first item of itype `ty` lying in reach (`from` "nearby") or carried and in no hand
+## ("carried") dragged onto the off hand's "(empty)" line in the Hands column (_off_drop_target); "" once the off
+## hand holds it, else why not (the view's line, CDDA's refusal, or nothing to drag).
+func _drag_off(ty: int, from: String) -> String:
+	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing()
+	await _until(in_loop, ASK_TIMEOUT_MS, false)
+	_main.inspect.open()
+	var pick := func() -> ItemRef:
+		if from == "nearby":
+			return _lying(ty)
+		for r in _main.hands.picker.carried():
+			if r.type == ty and not r.is_wielded() and not r.is_off_hand() and not r.is_worn():
+				return r
+		return null
+	var find := func() -> bool:
+		_main.inspect.rebuild()
+		return pick.call() != null
+	await _until(find, OP_TIMEOUT_MS, false)
+	var it: ItemRef = pick.call()
+	if it == null:
+		_main.inspect.close()
+		return "nothing to drag"
+	var op: String = _main.inspect.drop({"inspect_uid": it.uid, "type": ty}, _off_drop_target())
+	var held := func() -> bool: return _off_item() != null and _off_item().type == ty and in_loop.call()
+	var ok := await _until(held, OP_TIMEOUT_MS, false)
+	var said: String = _main.inspect.status
+	_main.inspect.close()
+	if ok:
+		return ""
+	return "NOT held (%s; the view: \"%s\")" % [op if op != "" else "nothing sent", said]
+
+
+## Where a drop on the off hand's "(empty)" line lands, as Godot finds it: the nearest drop slot around that line
+## (its labels let the mouse through); the off hand's heading slot when no such line shows. (That line once sat
+## outside the hand's slot: a drop there went to the column, whose free hand is the main one when it is empty.)
+func _off_drop_target() -> Dictionary:
+	var off: InspectSlot = _main.inspect.group_slot("hands", "off")
+	if off == null:
+		return {}
+	var line: Node = null
+	for l: Node in off.find_children("*", "Label", true, false):
+		if (l as Label).text.strip_edges() == "(empty)":
+			line = l
+	var rows := off.get_parent()
+	var next := off.get_index() + 1
+	if line == null and next < rows.get_child_count() and rows.get_child(next) is Label \
+			and (rows.get_child(next) as Label).text.strip_edges() == "(empty)":
+		line = rows.get_child(next)   # shown under the heading, beside its slot
+	var n: Node = line if line != null else off
+	while n != null and not n is InspectSlot:
+		n = n.get_parent()
+	return (n as InspectSlot).target if n != null else {}
+
+
+## H: CDDA's list of what the off hand may hold has an entry named as itype `ty`; the list closed again (Esc).
+func _in_hold_list(ty: int) -> bool:
+	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing()
+	await _until(in_loop, ASK_TIMEOUT_MS, false)
+	root.push_input(_key_of(&"hold_off"))
+	var asked := func() -> bool: return _main.request_ui.is_showing() and _main.request_ui.widget is ListRequestWidget
+	if not await _until(asked, ASK_TIMEOUT_MS, false):
+		return false
+	var full := CddaText.plain(_cp.tables.def_at("itype", ty).name).to_lower()
+	var name := full.get_slice(" (", 0)   # stacked: "2 flashlights (off)"
+	var tag := full.substr(name.length()).strip_edges()   # "(lit)", "(on)": the unlit one must not count
+	var has := false
+	for it: Dictionary in (_main.request_ui.widget as ListRequestWidget).items:
+		var p := str(it.get("plain", "")).to_lower()
+		has = has or (p.contains(name) and (tag == "" or p.contains(tag)))
+	root.push_input(_esc_key())
+	await _until(in_loop, ASK_TIMEOUT_MS, false)
+	return has
 
 
 ## H, then the first enabled entry whose name has `want` (not frozen or sealed), typed into the list's filter and
