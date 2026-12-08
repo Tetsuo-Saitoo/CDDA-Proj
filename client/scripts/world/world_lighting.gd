@@ -9,6 +9,8 @@ extends Node3D
 ## The pass is drawn first among transparent things (PASS_PRIORITY): fire, explosions, glyphs, markers and VR
 ## panels drawn after it stay bright. World surfaces that are transparent (glass, blood, see-through parts of
 ## models) use UNDER_PRIORITY, so they are drawn before it and darkened with what is behind them.
+## `hands` (HandLights): a lit flashlight's beam or a flare's glow from the player's hands; off with the pass, and
+## its one shadowed beam only while the lamps' shadow budget has room (none in VR by default).
 
 const PASS_PRIORITY := -100
 const UNDER_PRIORITY := -110
@@ -68,6 +70,7 @@ var _quad := MeshInstance3D.new()
 var _atlas: ImageTexture
 var _lut: ImageTexture
 var _lights: Array[OmniLight3D] = []
+var hands := HandLights.new()
 
 
 func _init() -> void:
@@ -95,6 +98,7 @@ func _init() -> void:
 		l.visible = false
 		add_child(l)
 		_lights.append(l)
+	add_child(hands)
 
 
 ## Shows a map built for the snapshot `coords` was just rebased on. Main thread.
@@ -168,6 +172,7 @@ func _place_shadows() -> void:
 	var n := shadows_for(shadow_lamps, vr_shadow_lamps, xr)
 	for i in _lights.size():
 		_lights[i].shadow_enabled = i < n
+	hands.shadows = 1 if n > 0 else 0
 
 
 ## The OmniLights in use (shown or not), for tests.
@@ -183,6 +188,7 @@ func _update_visible() -> void:
 	_quad.visible = enabled and _atlas != null and _lut != null
 	for l in _lights:
 		l.visible = enabled and l.get_meta("used", false)
+	hands.enabled = enabled
 
 
 func _upload(tex: ImageTexture, img: Image, param: String) -> ImageTexture:
