@@ -771,6 +771,13 @@ func _test_drops() -> void:
 			and not _view.row_slot(BOTTLE)._can_drop_data(Vector2.ZERO, _view.row_slot(BOTTLE)._get_drag_data(Vector2.ZERO))
 			and not _view.group_slot(sack_id, 0)._can_drop_data(Vector2.ZERO, _view.row_slot(BOTTLE)._get_drag_data(Vector2.ZERO)),
 			"inspect: no drop on a non-container row, bad data, where it already is or itself")
+	_view.rebuild()
+	var empty_in := func(slot: InspectSlot) -> bool:
+		return slot != null and slot.find_children("*", "Label", true, false).any(
+				func(l: Label) -> bool: return l.text.strip_edges() == "(empty)")
+	_check.call(empty_in.call(_view.group_slot("hands", "off")) and empty_in.call(_view.group_slot("hands", "main")),
+			"inspect: an empty hand's \"(empty)\" line is in that hand's own drop slot (a drop on it goes to that hand, "
+			+ "not the column's free hand)")
 	_view.column_slot("hands")._drop_data(Vector2.ZERO, _view.row_slot(stone)._get_drag_data(Vector2.ZERO))
 	row = _carried(stone)
 	_check.call(row.size() == 5 and row[4] == Snapshot.CARRIED_WIELDED and row[2] == 0, "inspect: ground -> hands: into the main hand")
