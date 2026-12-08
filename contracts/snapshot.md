@@ -152,6 +152,7 @@ struct player_view {
     std::vector<item_amount_view> item_amounts;   // exact numbers (G2, 2026-11-17): every carried item, then those in reach; cap 1024
     optional<gun_view> wielded_gun;          // JSON "wielded_gun", only when the wielded item is a gun
     optional<gun_view> offhand_gun;          // JSON "offhand_gun" (2026-12-01), only when the off-hand item (bridge_api.md "Held items") is a gun; no `fits`
+    std::vector<held_light_view> held_lights;   // JSON "held_lights" (2026-12-07): light from what each hand holds, below; always present
     std::vector<effect_view> effects;        // what CDDA's @ screen lists (effects with no display name left out); cap 64
     mood_view mood;                          // CDDA's morale screen (2026-11-12)
     optional<activity_view> activity;        // JSON "activity", only while an activity runs (2026-11-17)
@@ -212,6 +213,13 @@ struct gun_mode_view { std::string id; std::string name; int32 shots; uint8 flag
     // "high auto", a mod's mode), colour tags removed, up to 32 columns. shots: rounds one trigger pull fires
     // (1 single, more a burst), 0..100000. flags: 1 = a reach attack (CDDA's MELEE mode, a bayonet), not a shot.
     // Ids, not indexes, pick a mode: an index can name another mode once a mod comes or goes.
+struct held_light_view { uint8 hand; int32 luminance; bool flame; };
+    // JSON row: [hand, luminance, flame], e.g. "held_lights":[[0,60,1],[1,300,0]]; [] when neither hand gives light.
+    // hand: 0 the main hand (the wielded item), 1 the off hand (bridge_api.md "Held items"); one row per hand at
+    // most, the main hand first. luminance: CDDA's item::getlight_emit, the light the item adds around the
+    // character (an empty or switched-off lamp 0, so no row), 1..10000. flame: 1 for CDDA's FIRE or FLAMING flag
+    // (torch, flare, oil lantern), 0 for a lamp. For the client's beams and flames only: CDDA's lightmap still
+    // decides what is lit and seen, and a hand's light is already in it.
 struct gun_mod_view  { uint64 uid; uint32 type; std::string location; uint8 flags; };
     // JSON row: [uid, type, location, flags]. uid: the mod's item handle, as the `mod_remove` item action takes it
     // (installed mods are not in the carried `items`). location: the id-table `gunmod_location` ("" if not plain).
@@ -230,10 +238,10 @@ struct worn_view { uint32 type /* itype */; uint8 layer /* highest layer_level *
                    uint8 degradation /* 0..255 of max */; std::vector<uint32> covers /* body_part indices */; };
 struct carried_view { uint64 uid; uint32 type; uint64 parent; int16 pocket; uint8 flags; };   // parent = container's uid (0 on the body); pocket = index into the parent's container pockets (as queue_item_action takes it), -1 on the body; flags: 1 worn, 2 wielded, 4 held in the off hand
 struct item_state_view { uint64 uid; uint8 temp; int16 rot; int16 fill; uint32 fill_type; bool see_through;
-                         int32 fill_ml; int16 dirt; };
+                         int32 fill_ml; int16 dirt; bool active; };
     // One entry for a carried item (`items`), then for an item lying on the player's square or one of the 8 around it
     // (the handles the piles list there) and for what is directly inside such an item (`inside`). Sparse: an item
-    // with nothing to show (temp 0, rot -1, fill -1, dirt -1) has no entry. uid = the item's handle.
+    // with nothing to show (temp 0, rot -1, fill -1, dirt -1, active 0) has no entry. uid = the item's handle.
     // temp: 0 normal, 1 hot, 2 cold, 3 frozen (CDDA's own HOT / COLD / FROZEN item flags).
     // rot: CDDA's relative rot in permille, 0..2000 (1000 = rotten); -1 = it doesn't rot. For a container: the
     // worst of what is directly inside it.
@@ -242,8 +250,13 @@ struct item_state_view { uint64 uid; uint8 temp; int16 rot; int16 fill; uint32 f
     // is of a see-through material (the game data's `transparent`: glass, clear plastic; an open pot is not). fill_ml: the volume inside in ml (clamped to int32); -1 = no such pocket.
     // dirt: a gun's fouling, 0..10000, the same unit as wielded_gun.dirt; -1 = not a gun, or one that doesn't foul.
     // A fouling that a save spells as anything but a number reads as 0.
-    // JSON: player "item_states": [[uid, temp, rot, fill, fill_type, see_through (0/1), fill_ml, dirt], ...].
-    // Older bridges send no "item_states": read a missing one as empty.
+    // active (2026-12-07): 1 while the item is on, as CDDA's item::active marks it: a lamp, radio or other tool
+    // switched on, a lit flare, torch, cigarette or molotov, an armed timer, a running cooker. Left 0 where CDDA's
+    // flag means something else: food and drink (active to keep their temperature), corpses (active when they will
+    // revive, which CDDA doesn't show) and drying wet items (WET).
+    // JSON: player "item_states": [[uid, temp, rot, fill, fill_type, see_through (0/1), fill_ml, dirt, active (0/1)], ...].
+    // Older bridges send no "item_states", or rows of 8 (no `active`): read a missing one as empty, a missing
+    // `active` as 0.
 struct item_amount_view { uint64 uid; int32 count; int32 weight_g; int32 volume_ml; };
     // One entry for every carried item, in the order of `items`, then for every item lying on the player's square
     // or one of the 8 around it and for what is directly inside those (the same items `item_states` looks at, but
