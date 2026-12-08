@@ -96,7 +96,7 @@ var weather_quality := WeatherView.HIGH
 ## wheel that stays until a click; MENU_LIST CDDA's list. Saved as [controls] context_menu; anything but a whole
 ## number leaves MENU_HOLD, a number out of range is clamped.
 enum { MENU_HOLD, MENU_CLICK, MENU_LIST }
-const MENU_NAMES := ["E: wheel (hold)", "E: wheel (click)", "E: list"]
+const MENU_NAMES := ["wheel: let go of E to pick", "wheel: click to pick", "the game's list"]   # F1 > Object menu (E)
 var context_menu := MENU_HOLD
 ## In first person the mouse looks around and the cursor key (`cursor`, Space) shows the cursor while held
 ## (CursorMode); true: a press shows it and the next hides it. Off unless turned on; saved as [controls]

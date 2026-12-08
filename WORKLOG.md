@@ -1,6 +1,7 @@
 # WORKLOG
 
 - 2026-12-08 — Tab inventory: both hands now sit in a strip above the storage columns, always in sight, and an item's right-click menu has Hold in left hand / Hold in right hand (CDDA's refusal shows under that hand). Active items (lit, switched on, running) glow yellow and up to 8 are pinned in an Active list beside the hands once the bridge sends the flag.
+- 2026-12-08 — Options list (user): Esc with nothing open (and F1) opens the game menu on an Options page: every setting is a row with its name and value, grouped under Gameplay, Controls, View, HUD, Messages, Display, Sound, Eye tracking and Debug; arrows, Enter, clicks, the pad and the VR stick change them. Door drag is a named choice (keep the view still by default). The key list is its own page. Same hud.cfg keys.
 - 2026-12-07 — From the user's play: dragging a door now keeps the view still by default (F1 can turn it back on); the gun no longer flickers while RMB is held to aim; an item dropped on an empty hand's "(empty)" line in the Tab view goes to that hand (a flare meant for the off hand went to the main hand). Every kind of one-handed item was checked into the off hand.
 - 2026-12-04 — A gun held in the off hand is now drawn in first person on the flat screen, on the other side from the main gun, and kicks on its own when it fires (LMB, or let go after both aim); aiming it brings it to the middle. Changing the main hand in F1 now moves the guns at once. VR unchanged. Client and live combat tests pass on Windows and Linux; checked on a real screen.
 
