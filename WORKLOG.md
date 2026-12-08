@@ -1,5 +1,6 @@
 # WORKLOG
 
+- 2026-12-07 — Lights in the hands (lead-world, user via the coordinator): a lit flashlight in either hand casts a beam from the hand where it points (first person: the viewmodel along the view; other views: the body's hand along its facing; VR: the controller), a lit flare glows and flickers; strength and reach from CDDA's luminance (`player.held_lights`, lead-bridge), at most one shadowed beam, none on VR's budget.
 - 2026-12-04 — A gun held in the off hand is now drawn in first person on the flat screen, on the other side from the main gun, and kicks on its own when it fires (LMB, or let go after both aim); aiming it brings it to the middle. Changing the main hand in F1 now moves the guns at once. VR unchanged. Client and live combat tests pass on Windows and Linux; checked on a real screen.
 
 - 2026-12-04 — Target requests in Godot now carry `gun_mode` and `other.gun_mode` (the GDExtension left them out); the off-hand gun in the snapshot skips a lone gunmod.

@@ -69,7 +69,11 @@ const MAX_POCKET := 255
 const CARRIED_WORN := 1
 const CARRIED_WIELDED := 2
 const CARRIED_OFFHAND := 4
-const FIELD_STRIDE := 4                   # fields: tile, type (CDDA field id), intensity, age turns
+const HAND_MAIN := 0                      # held_lights: the main hand (the wielded item)
+const HAND_OFF := 1                       # the off hand (bridge_api.md "Held items")
+const MAX_HELD_LUMINANCE := 10000         # held_lights: CDDA luminance (a sigflare is 720)
+const MAX_HELD_LIGHTS_READ := 4           # entries looked at; one per hand is kept
+const FIELD_STRIDE := 4                  # fields: tile, type (CDDA field id), intensity, age turns
 const MAX_FIELDS_PER_TILE := 4
 const MAX_STAMINA := 1 << 24
 const NEEDS := ["hunger", "thirst", "sleepiness", "pain", "morale"]   # player_view int16s
@@ -187,6 +191,10 @@ var player_gun := {}                       # player.wielded_gun: {type, dirt, fa
                                            # slots, modes + mode_id only when sent}, {} for none
 var player_offhand_gun := {}               # player.offhand_gun (2026-12-01): the off-hand item when it is a gun, as
                                            # player_gun (no fits); {} for none
+## player.held_lights: what light each hand's item gives, [{hand (HAND_*), luminance (CDDA's, 1..MAX_HELD_LUMINANCE),
+## flame (it burns: a flare, a torch)}], at most one per hand; [] when none or from an older bridge. Visual only
+## (HandLights): a bad entry is left out, never a failed snapshot.
+var player_held_lights: Array[Dictionary] = []
 var player_parts: Array[BodyPart] = []     # the player's main body parts (hp, wounds), snapshot order
 var player_worn: Array[Worn] = []          # what the player wears, inner to outer
 var carried := PackedInt64Array()          # CARRIED_STRIDE ints per carried item, depth first
@@ -498,6 +506,7 @@ func _read_player(v: Variant) -> void:
 	var og: Variant = (v as Dictionary).get("offhand_gun")
 	if og != null:
 		player_offhand_gun = _read_gun(og, "player.offhand_gun")
+	player_held_lights = held_lights_from((v as Dictionary).get("held_lights"))
 	_read_body((v as Dictionary))
 	_read_needs((v as Dictionary))
 	_read_worn((v as Dictionary).get("worn"))
@@ -519,6 +528,27 @@ func _read_player(v: Variant) -> void:
 		activity_verb = plain_text((act as Dictionary).get("verb"), MAX_ACTIVITY_VERB)
 	var sl: Variant = (v as Dictionary).get("asleep")
 	asleep = sl is bool and sl
+
+
+## player.held_lights, cleaned: [hand, luminance, flame] entries with hand HAND_MAIN / HAND_OFF, luminance
+## 1..MAX_HELD_LUMINANCE and flame 0 / 1; anything else, and a second entry for a hand, is left out. Only the first
+## MAX_HELD_LIGHTS_READ entries are looked at.
+static func held_lights_from(v: Variant) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if not v is Array:
+		return out
+	var seen := [false, false]
+	for e: Variant in (v as Array).slice(0, MAX_HELD_LIGHTS_READ):
+		if not e is Array or (e as Array).size() != 3:
+			continue
+		var hand: Variant = _whole(e[0], HAND_MAIN, HAND_OFF)
+		var lum: Variant = _whole(e[1], 1, MAX_HELD_LUMINANCE)
+		var flame: Variant = _whole(e[2], 0, 1)
+		if hand == null or lum == null or flame == null or seen[hand]:
+			continue
+		seen[hand] = true
+		out.append({"hand": hand, "luminance": lum, "flame": flame == 1})
+	return out
 
 
 ## player.effects, cleaned: anything malformed is left out (HUD-only data never fails a snapshot).
