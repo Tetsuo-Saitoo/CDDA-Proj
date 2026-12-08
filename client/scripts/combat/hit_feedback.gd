@@ -40,6 +40,10 @@ signal swing_resolved(uid: int, hit: bool)
 ## The player pulled the trigger and no round went off (a `misfire` event of the player's: CDDA's misfire,
 ## malfunction, or a jam it set then, `jammed`). WeaponViewmodel.click plays it (main.gd).
 signal misfired(jammed: bool)
+## A round of the player's own held gun went off: the round's first `projectile` event names the gun in `amount`
+## (1 the wielded gun, "main"; 2 the off hand's, "off"; the fork's shot_hand_scope). Each first-person viewmodel
+## kicks on its own hand's (main.gd), whatever fired it: a click, aim-and-shoot, a long aim, FIRE_OTHER.
+signal gun_fired(hand: String)
 ## The player took `amount` damage (a damage event on the player's uid, amount > 0). HurtCue shows it (main.gd).
 signal player_hurt(amount: int)
 
@@ -109,6 +113,12 @@ func on_events(events: Array) -> void:
 					misfired.emit(_uint((e as Dictionary).get("detail"), 2) == 2)
 			"projectile":
 				run.clear()
+				if _uint((e as Dictionary).get("uid"), MAX_UID) == me:
+					match _uint((e as Dictionary).get("amount", 0), 2):
+						1:
+							gun_fired.emit("main")
+						2:
+							gun_fired.emit("off")
 				_on_projectile(e, me, pending)
 				pending.clear()
 			_:

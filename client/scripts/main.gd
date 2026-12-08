@@ -395,7 +395,7 @@ func _ready() -> void:
 	viewmodel.flashes = hud_settings.weather_flash   # muzzle flashes follow the flash setting
 	viewmodel.left_handed = hud_settings.left_handed()   # a left-hander's gun rests on the left
 	fp.add_child(viewmodel)
-	aim.shot_went.connect(viewmodel.kick)   # a round CDDA fired: recoil and muzzle flash
+	aim.hits.gun_fired.connect(_gun_fired)   # a round of a held gun went off: that gun's recoil and muzzle flash
 	aim.hits.misfired.connect(viewmodel.click)   # a trigger pull with no round: a dry click
 	off_viewmodel = WeaponViewmodel.new()   # the off hand's gun (Snapshot.player_offhand_gun), on the other side
 	off_viewmodel.name = "OffViewmodel"
@@ -403,7 +403,6 @@ func _ready() -> void:
 	off_viewmodel.flashes = hud_settings.weather_flash
 	off_viewmodel.left_handed = hud_settings.left_handed()
 	fp.add_child(off_viewmodel)
-	aim.off_shot_went.connect(off_viewmodel.kick)   # an answer fired it (FIRE aiming it, FIRE_OTHER): its own kick
 	aim.hits.player_hurt.connect(hurt_cue.hurt)   # damage to the player: a red edge, fading
 	_set_view(start_view(_args, hud_settings.view))
 	_boot_log("client set up")
@@ -1349,7 +1348,6 @@ func _on_live_request(req: Dictionary) -> void:
 
 func _on_request_answered(a: Dictionary) -> void:
 	var act: Variant = a.get("action")
-	aim.on_answer(a)   # a shot of a gun CDDA flies none for (the off hand's, FIRE_OTHER): its viewmodel kicks
 	if act == "FIRE_OTHER":
 		_aim_other_done = true   # the other gun fired (its let go, or a key): not again from that press
 	if _aim_hold and not _aim_shot and act is String and act != "" and not act in AIM_KEEPS:
@@ -2029,6 +2027,13 @@ func _wielded_name() -> String:
 		return "nothing"
 	var d: IdTables.Def = world.tables.def_at("itype", idx) if world.tables != null else null
 	return CddaText.plain(d.name).left(60) if d != null and d.name != "" else "item #%d" % idx
+
+
+## HitFeedback.gun_fired: the gun that fired kicks (the main hand's or the off hand's viewmodel).
+func _gun_fired(hand: String) -> void:
+	var vm: WeaponViewmodel = off_viewmodel if hand == "off" else viewmodel if hand == "main" else null
+	if vm != null:
+		vm.kick()
 
 
 func _update_aim() -> void:
