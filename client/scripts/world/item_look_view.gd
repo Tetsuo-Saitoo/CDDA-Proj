@@ -50,7 +50,7 @@ func set_states(states: Dictionary) -> void:
 	_states.clear()
 	for uid: Variant in states:
 		var s: Variant = states[uid]
-		if uid is int and s is PackedInt32Array and (s as PackedInt32Array).size() == S_SIZE \
+		if uid is int and s is PackedInt32Array and (s as PackedInt32Array).size() >= S_SIZE \
 				and shows(s, world.tables if world != null else null):
 			_states[uid] = s
 	_pick_in = 0.0
@@ -213,7 +213,7 @@ static func _material() -> ShaderMaterial:
 
 ## The colour a state's contents show in (its fill_type's CDDA colour), else ItemLook.LIQUID_DEFAULT.
 static func liquid_of(s: PackedInt32Array, tables: IdTables) -> Color:
-	var t := s[S_TYPE] if s.size() == S_SIZE else 0
+	var t := s[S_TYPE] if s.size() >= S_SIZE else 0
 	return ItemLook.liquid_color(tables.def_at("itype", t) if tables != null and t > 0 else null)
 
 
@@ -227,7 +227,7 @@ static func dress(visual: Node3D, s: Variant, tables: IdTables = null) -> bool:
 	if visual == null or not is_instance_valid(visual):
 		return false
 	var held := visual.get_node_or_null(DRESS) as Node3D
-	if not (s is PackedInt32Array and (s as PackedInt32Array).size() == S_SIZE and shows(s, tables)):
+	if not (s is PackedInt32Array and (s as PackedInt32Array).size() >= S_SIZE and shows(s, tables)):
 		if held != null:
 			visual.remove_child(held)
 			held.queue_free()

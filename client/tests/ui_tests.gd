@@ -835,12 +835,15 @@ func _test_item_tile() -> void:
 	var none := ItemTile.of(null, null)
 	var empty_pack := ItemTile.of(PackedInt32Array([0, -1, 0, 0, 0, 0, -1]), t)
 	var missing := [ItemTile.of(PackedInt32Array(), t), ItemTile.of({}, t), ItemTile.of("x", t),
-			ItemTile.of(PackedInt32Array([1, 2, 3]), t), ItemTile.of([0, -1, 500, 1, 1, 500, -1, 9], t)]
+			ItemTile.of(PackedInt32Array([1, 2, 3]), t), ItemTile.of([0, -1, 500, 1, 1, 500], t)]
+	var newer := ItemTile.of(PackedInt32Array([0, -1, 0, 0, 0, 0, -1, 1]), t)   # a newer bridge's column after them
 	_check.call(none["level"] == -1.0 and none["amount"] == "" and none["rot"] == -1 and none["grime"] == -1.0
 			and none["temp"] == ItemLook.Temp.NORMAL and not ItemTile.shows(none) and ItemTile.words(none) == ""
 			and missing.all(func(m: Dictionary) -> bool: return m == none)
-			and empty_pack["level"] == 0.0 and empty_pack["amount"] == "" and not ItemTile.shows(empty_pack),
-			"tile: no state, or the wrong size: nothing; an empty container: level 0, no amount, nothing drawn")
+			and empty_pack["level"] == 0.0 and empty_pack["amount"] == "" and not ItemTile.shows(empty_pack)
+			and newer == empty_pack,
+			"tile: no state, or too short: nothing; an empty container: level 0, no amount, nothing drawn; more "
+			+ "columns (item::active) read the same")
 	var out_of_range := ItemTile.of(PackedInt32Array([9, 5000, 1500, 0x7fffffff, 3, 250, 20000]), t)
 	var bad_type := ItemTile.of([0, -1, 500, -4, 0, ItemLook.ML_MAX + 1, -1], t)
 	var junk := ItemTile.of(["hot", 1.5, "250", [1], {}, INF, NAN], t)

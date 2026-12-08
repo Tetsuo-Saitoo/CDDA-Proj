@@ -56,11 +56,20 @@ const GOOD_HOT := [U_HOT, 1, -1, -1, 0, 0, -1, -1]
 func _test_snapshot(data: Variant, tables: IdTables) -> void:
 	var snap := Snapshot.from_data(_data(data, tables))
 	var st := snap.item_states
-	_check.call(snap.is_valid() and st.size() == 5 and Array(st.get(U_ICE, [])) == [3, -1, 250, maxi(tables.index_of("itype", "water"), 0), 1, 250, -1]
-			and Array(st.get(601, [])) == [3, -1, -1, 0, 0, -1, 2500] and Array(st.get(U_HOT, [])) == GOOD_HOT.slice(1),
+	_check.call(snap.is_valid() and st.size() == 5 and Array(st.get(U_ICE, [])) == [3, -1, 250, maxi(tables.index_of("itype", "water"), 0), 1, 250, -1, 0]
+			and Array(st.get(601, [])) == [3, -1, -1, 0, 0, -1, 2500, 0] and Array(st.get(U_HOT, [])) == GOOD_HOT.slice(1) + [0],
 			"item state: the snapshot reads the states of lying and carried items " + snap.error)
-	_check.call(Snapshot.STATE_SIZE == ItemLookView.S_SIZE and Snapshot.MAX_DIRT == L.DIRT_MAX and Snapshot.MAX_STATE_ML == L.ML_MAX,
-			"item state: the snapshot and ItemLook agree on the format")
+	_check.call(Snapshot.STATE_SIZE == ItemLookView.S_SIZE + 1 and Snapshot.STATE_SIZE == ItemTile.S_SIZE + 1
+			and InspectView.ACTIVE_AT == Snapshot.STATE_SIZE - 1 and Snapshot.MAX_DIRT == L.DIRT_MAX
+			and Snapshot.MAX_STATE_ML == L.ML_MAX,
+			"item state: the snapshot and ItemLook agree on the format (item::active last, after the look's values)")
+	var act := Snapshot.from_data(_data(data, tables, func(d: Dictionary) -> void:
+		(d["player"] as Dictionary)["item_states"] = [GOOD_HOT + [1], [U_ICE, 3, -1, -1, 0, 0, -1, -1, 0.0],
+				[U_OFF, 0, 1500, -1, 0, 0, -1, -1, 1.0]]))
+	_check.call(act.is_valid() and Array(act.item_states.get(U_HOT, [])) == GOOD_HOT.slice(1) + [1]
+			and Array(act.item_states.get(U_ICE, [])) == [3, -1, -1, 0, 0, -1, -1, 0]
+			and Array(act.item_states.get(U_OFF, [])) == [0, 1500, -1, 0, 0, -1, -1, 1],
+			"item state: a newer bridge's 9th value, item::active, read as 0 / 1 (whole floats too) " + act.error)
 	var old := Snapshot.from_data(_data(data, tables, func(d: Dictionary) -> void: (d["player"] as Dictionary).erase("item_states")))
 	_check.call(old.is_valid() and old.item_states.is_empty(), "item state: an older bridge sends none")
 	var bag := Snapshot.from_data(_data(data, tables, func(d: Dictionary) -> void:
@@ -68,14 +77,18 @@ func _test_snapshot(data: Variant, tables: IdTables) -> void:
 			if Vector3i(int(sm["pos"][0]), int(sm["pos"][1]), int(sm["pos"][2])) == SM:
 				sm["inside"] = [[U_OFF, 701, tables.index_of("itype", "rock"), 0]]
 		(d["player"] as Dictionary)["item_states"] = [GOOD_HOT, [701, 0, 1500, -1, 0, 0, -1, -1], [702, 0, 1500, -1, 0, 0, -1, -1]]))
-	_check.call(bag.is_valid() and Array(bag.item_states.get(701, [])) == [0, 1500, -1, 0, 0, -1, -1] and not bag.item_states.has(702),
+	_check.call(bag.is_valid() and Array(bag.item_states.get(701, [])) == [0, 1500, -1, 0, 0, -1, -1, 0] and not bag.item_states.has(702),
 			"item state: what is in a container lying next to the player has its state too (its tray row) " + bag.error)
 	var junk := Snapshot.from_data(_data(data, tables, func(d: Dictionary) -> void: (d["player"] as Dictionary)["item_states"] = {"x": 1}))
 	_check.call(junk.is_valid() and junk.item_states.is_empty(), "item state: a list that isn't one is ignored")
 	# Each bad entry is for U_NONE, next to a good one for U_HOT: the bad one goes, the rest stays.
 	var n := U_NONE
 	var bad := {
-		"short": [n, 0, 50, -1, 0, 0, -1], "long": [n, 0, 50, -1, 0, 0, -1, -1, 0], "not a list": "x",
+		"short": [n, 0, 50, -1, 0, 0, -1], "long": [n, 0, 50, -1, 0, 0, -1, -1, 0, 0], "not a list": "x",
+		"active 2": [n, 0, 50, -1, 0, 0, -1, -1, 2], "active -1": [n, 0, 50, -1, 0, 0, -1, -1, -1],
+		"active 0.5": [n, 0, 50, -1, 0, 0, -1, -1, 0.5], "active text": [n, 0, 50, -1, 0, 0, -1, -1, "1"],
+		"active bool": [n, 0, 50, -1, 0, 0, -1, -1, true], "active NaN": [n, 0, 50, -1, 0, 0, -1, -1, NAN],
+		"active null": [n, 0, 50, -1, 0, 0, -1, -1, null],
 		"not a handle": [999, 0, 50, -1, 0, 0, -1, -1], "uid 0": [0, 0, 50, -1, 0, 0, -1, -1],
 		"uid not whole": [n + 0.5, 0, 50, -1, 0, 0, -1, -1], "temp 4": [n, 4, -1, -1, 0, 0, -1, -1],
 		"temp -1": [n, -1, -1, -1, 0, 0, -1, -1], "rot 2001": [n, 0, 2001, -1, 0, 0, -1, -1], "rot -2": [n, 0, -2, -1, 0, 0, -1, -1],
@@ -95,7 +108,7 @@ func _test_snapshot(data: Variant, tables: IdTables) -> void:
 	_check.call(kept.is_empty(), "item state: a malformed entry is left out, the snapshot still loads (wrong: %s)" % ", ".join(kept))
 	var twice := Snapshot.from_data(_data(data, tables, func(d: Dictionary) -> void:
 		(d["player"] as Dictionary)["item_states"] = [GOOD_HOT, [U_HOT, 3, -1, -1, 0, 0, -1, -1]]))
-	_check.call(twice.is_valid() and Array(twice.item_states.get(U_HOT, [])) == GOOD_HOT.slice(1), "item state: an item sent twice keeps its first state")
+	_check.call(twice.is_valid() and Array(twice.item_states.get(U_HOT, [])) == GOOD_HOT.slice(1) + [0], "item state: an item sent twice keeps its first state")
 	var lots := range(Snapshot.MAX_ITEM_STATES).map(func(_i: int) -> Array: return GOOD_HOT) + [[U_ICE, 3, -1, -1, 0, 0, -1, -1]]
 	var many := Snapshot.from_data(_data(data, tables, func(d: Dictionary) -> void: (d["player"] as Dictionary)["item_states"] = lots))
 	_check.call(many.is_valid() and many.item_states.size() == 1 and not many.item_states.has(U_ICE),
@@ -154,6 +167,14 @@ func _test_shells(root: Node, data: Variant, tables: IdTables) -> void:
 			U_OFF: PackedInt32Array([1]), U_HOT: [1, -1, -1, 0, 0, -1, -1]})
 	view.tick(0.01)
 	_check.call(view.shell_count() == 1 and view.shell(U_ICE) != null, "item state: new states replace the old; malformed ones are left out")
+	var water_t := maxi(tables.index_of("itype", "water"), 0)
+	var seven := PackedInt32Array([3, -1, 250, water_t, 1, 250, -1])
+	var eight := PackedInt32Array([3, -1, 250, water_t, 1, 250, -1, 1])   # item::active after them (the snapshot's now)
+	view.set_states({U_ICE: eight})
+	view.tick(0.01)
+	_check.call(view.shell_count() == 1 and view.shell(U_ICE) != null
+			and ItemLookView.liquid_of(eight, tables) == ItemLookView.liquid_of(seven, tables),
+			"item state: a state with item::active after the look's values still shows (and its liquid's colour)")
 	view.set_states({U_NONE: PackedInt32Array([0, -1, -1, 0, 0, -1, 5000])})
 	view.tick(0.01)
 	var gun := view.shell(U_NONE)
