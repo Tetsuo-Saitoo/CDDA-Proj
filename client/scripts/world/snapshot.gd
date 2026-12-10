@@ -51,7 +51,7 @@ const MAX_INSIDE_PER_SUBMAP := 256
 const MAX_MORE := 0x7FFFFFFF              # more, inside_more: how many items the bridge left out of a list
 const CARRIED_STRIDE := 5                 # carried: uid, itype, parent uid (0 on the body), pocket, flags
 const MAX_CARRIED := 256
-const STATE_SIZE := 7                     # item_states: temp, rot, fill, fill_type, see_through, fill_ml, dirt (after the uid)
+const STATE_SIZE := 8                     # item_states: temp, rot, fill, fill_type, see_through, fill_ml, dirt, active (after the uid; an older bridge sends no active: 0)
 const MAX_ITEM_STATES := 512
 const MAX_ITEM_AMOUNTS := 1024             # item_amounts: carried items, then in reach (the contract's cap)
 const MAX_COUNT := 2147483647              # an item_amounts count (charges), 1 at least
@@ -1471,30 +1471,35 @@ func _handles(v: Variant, pos: Vector3i, what: String) -> PackedInt64Array:
 
 
 ## player.item_states, cleaned (look-only data: anything malformed is left out, it never fails a snapshot):
-## [[uid, temp, rot, fill, fill_type, see_through, fill_ml, dirt], ...] -> uid -> PackedInt32Array(STATE_SIZE),
+## [[uid, temp, rot, fill, fill_type, see_through, fill_ml, dirt, active], ...] -> uid -> PackedInt32Array(STATE_SIZE)
+## (an older bridge's row without active, one value shorter, reads as active 0; any other length is left out),
 ## the first MAX_ITEM_STATES, each uid one of `known` (carried items, handles and what is in the containers lying next to the player), the
 ## first of a repeat kept.
 ## temp 0..3, rot -1..2000, fill -1..1000 permille and fill_ml -1..MAX_STATE_ML (both -1 or neither: not a
-## container), fill_type an itype index or 0, see_through 0/1, dirt -1..MAX_DIRT. Values as ItemLook reads them.
+## container), fill_type an itype index or 0, see_through 0/1, dirt -1..MAX_DIRT, active 0/1 (CDDA's item::active:
+## lit, switched on, running; the Tab view's glow and pin). Values as ItemLook reads them.
 static func states_from(v: Variant, known: Dictionary) -> Dictionary:
 	var out := {}
 	if not v is Array:
 		return out
-	var lo := [0, -1, -1, 0, 0, -1, -1]
-	var hi := [3, 2000, 1000, MAX_ID, 1, MAX_STATE_ML, MAX_DIRT]
+	var lo := [0, -1, -1, 0, 0, -1, -1, 0]
+	var hi := [3, 2000, 1000, MAX_ID, 1, MAX_STATE_ML, MAX_DIRT, 1]
 	for e: Variant in (v as Array).slice(0, MAX_ITEM_STATES):
-		if not e is Array or (e as Array).size() != STATE_SIZE + 1:
+		if not e is Array or not (e as Array).size() in [STATE_SIZE, STATE_SIZE + 1]:
 			continue
 		var uid: Variant = _whole(e[0], 1, MAX_UID - 1)
 		if uid == null or not known.has(uid) or out.has(uid):
 			continue
+		var n: int = (e as Array).size() - 1   # values sent after the uid
 		var s := PackedInt32Array()
-		for k in STATE_SIZE:
+		for k in n:
 			var x: Variant = _whole(e[k + 1], lo[k], hi[k])
 			if x == null:
 				break
 			s.append(x)
-		if s.size() == STATE_SIZE and (s[2] == -1) == (s[5] == -1):
+		if s.size() == n and (s[2] == -1) == (s[5] == -1):
+			if n < STATE_SIZE:
+				s.append(0)   # an older bridge: not active
 			out[uid] = s
 	return out
 

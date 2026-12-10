@@ -81,6 +81,8 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	_test_carry()
 	_test_hotbar()
 	_test_gun_mods(data)
+	_test_active(data)
+	_test_strip()
 	_view.free()
 	_hands.free()
 	_actions.free()
@@ -659,12 +661,15 @@ func _test_select_more() -> void:
 	_click(ROCK, false, true)
 	_view.row_slot(ROCK)._gui_input(right)
 	var both := _selected() == [ROCK, BOTTLE]
+	var texts2: Array = _view.menu_buttons().map(func(b: Button) -> String: return b.text)
+	both = both and not "Hold in left hand" in texts2 and not "Hold in right hand" in texts2   # one item only
 	_view.menu_pick(99)
 	_view.menu_pick(-1)
 	var kept := _selected() == [ROCK, BOTTLE]
-	_view.menu_pick(texts.find("Clear"))
+	_view.menu_pick(texts2.find("Clear"))
 	_view._menu.hide()
-	_check.call(alone and both and kept and _selected().is_empty() and texts.size() >= 3 and texts[0] == "Drop here"
+	_check.call(alone and both and kept and _selected().is_empty() and texts.size() >= 5
+			and texts.slice(0, 3) == ["Hold in left hand", "Hold in right hand", "Drop here"]
 			and texts[-1] == "Clear" and "Unload" in texts and _view.menu_buttons().is_empty(),
 			"select: right-click selects an unselected row alone and lists the bar's actions; picking one runs it (%s)" % [texts])
 	var at := {}   # rows laid out by hand, as above
@@ -830,6 +835,157 @@ func _test_hold_drops(stone: int, sack_id: String) -> void:
 	row = _carried(BOTTLE)
 	_check.call(away == "put" and row[4] == 0 and row[2] == SACK and row[3] == 0 and _actions.pending_count() == 0 and _view.status == "",
 			"inspect: the off-hand item onto its own pocket: put away, out of the hand (%s %s)" % [away, row])
+
+
+## Active items (the bridge's item::active, the 9th item_states column): their rows glow yellow; up to MAX_PINNED of
+## those outside the hands are listed again in the Active list in the fixed strip, rows acting on the same item; an
+## older bridge's state (no such column) or 0 is not active.
+func _test_active(data: Variant) -> void:
+	var d: Dictionary = (data as Dictionary).duplicate(true)
+	var items := [[PACK, _it["backpack"], 0, -1, Snapshot.CARRIED_WORN], [600, _it["hammer"], 0, -1, Snapshot.CARRIED_WIELDED]]
+	for i in 11:
+		items.append([PACK + 10 + i, _it["rock"], PACK, 0, 0])
+	(d["player"] as Dictionary)["items"] = items
+	var big := Snapshot.from_data(d)
+	var on := PackedInt32Array([0, -1, -1, 0, 0, -1, -1, 1])
+	var states := {600: on}   # the wielded one: in sight in its hand already, not listed again
+	for i in 11:
+		states[PACK + 10 + i] = on
+	states[PACK + 10] = PackedInt32Array([0, -1, -1, 0, 0, -1, -1])   # an older bridge: not active
+	states[PACK + 11] = PackedInt32Array([0, -1, -1, 0, 0, -1, -1, 0])   # off
+	big.item_states = states
+	var keep := _world.snapshot
+	_world.snapshot = big
+	_view.open()   # shown: the right-click menu pops up only in a visible view
+	var lit := PACK + 12
+	var pins: Array = _view._pin_slots.keys()
+	pins.sort()
+	var want := range(PACK + 12, PACK + 12 + InspectView.MAX_PINNED)
+	var panel := _view._hands_box.find_child("Active", false, false)
+	var more := panel != null and panel.find_children("*", "Label", true, false).any(
+			func(l: Label) -> bool: return l.text == "... and 1 more")
+	var glows := _view.row_slot(lit).get_node_or_null("Glow") != null and _view.row_slot(600).get_node_or_null("Glow") != null \
+			and _view.row_slot(PACK + 10).get_node_or_null("Glow") == null and _view.row_slot(PACK + 11).get_node_or_null("Glow") == null
+	var pin: InspectSlot = _view._pin_slots.get(lit)
+	_check.call(pins == want and more and glows and pin != null and panel.is_ancestor_of(pin)
+			and pin.get_node_or_null("Glow") != null and not _view._box.is_ancestor_of(pin),
+			"active: rows glow; the first %d outside the hands listed again in the strip, the rest counted (%s, %s %s)"
+			% [InspectView.MAX_PINNED, pins, more, glows])
+	var data_: Variant = pin._get_drag_data(Vector2.ZERO) if pin != null else null
+	var right := _button(true)
+	right.button_index = MOUSE_BUTTON_RIGHT
+	right.position = Vector2(7, 5)
+	if pin != null:   # laid out by hand (no frame runs here): the pinned row apart from the item's own
+		pin.global_position = Vector2(400, 20)
+		_view.row_slot(lit).global_position = Vector2(0, 300)
+		pin._gui_input(right)
+	var at_pin: bool = pin != null and _view.menu_at == Vector2i(pin.get_screen_transform() * right.position) \
+			and pin.get_screen_transform() != _view.row_slot(lit).get_screen_transform()
+	var texts: Array = _view.menu_buttons().map(func(b: Button) -> String: return b.text)
+	_view._menu.hide()
+	var shown: bool = pin != null and pin.get_theme_stylebox("panel") == _view._sel_style
+	_check.call(data_ is Dictionary and data_["inspect_uid"] == lit and _selected() == [lit] and shown and at_pin
+			and texts.slice(0, 2) == ["Hold in left hand", "Hold in right hand"],
+			"active: a pinned row drags, selects and right-clicks as the item itself, the menu at it (%s %s %s %s %s)"
+			% [_selected(), texts, shown, at_pin, [_view.menu_at, pin.get_screen_transform() * right.position if pin != null else null]])
+	_view.clear_selection()
+	_world.snapshot = keep
+	_view.rebuild()
+	_view.close()
+	_check.call(_view._pin_slots.is_empty() and _view._hands_box.find_child("Active", false, false) == null,
+			"active: none active, no Active list")
+
+
+## The hands strip: both hands above the columns, in no scroll (always in sight), the left hand first (the off hand,
+## or the main one when that is the left); Hold in left / right hand in the menu and the bar for one item, a hand
+## holding it left out; CDDA's refusal shown under that hand. (Last: it leaves an item in the off hand.)
+func _test_strip() -> void:
+	_world.apply_snapshot(_snap)   # MockItems' world again (the gun mods test showed its own)
+	_actions.on_snapshot(_snap)
+	_view.main_on_left = Callable()
+	_view.open()   # (shown: the bar's buttons count only when visible)
+	var hs := _view.column_slot("hands")
+	var in_strip := hs != null and _view._hands_box.is_ancestor_of(hs) and not _view._box.is_ancestor_of(hs)
+	var no_scroll := hs != null
+	var p: Node = hs
+	while p != null and p != _view:
+		no_scroll = no_scroll and not p is ScrollContainer
+		p = p.get_parent()
+	var off := _view.group_slot("hands", "off")
+	var main := _view.group_slot("hands", "main")
+	var right_handed := off != null and main != null and off.get_parent() == main.get_parent() and off.get_index() < main.get_index()
+	_view.main_on_left = func() -> bool: return true
+	_view.rebuild()
+	var lefty: bool = _view.group_slot("hands", "main").get_index() < _view.group_slot("hands", "off").get_index() \
+			and _view._hand_target("left")["key"] == "main" and _view._hand_target("right")["key"] == "off"
+	_view.main_on_left = Callable()
+	_view.rebuild()
+	lefty = lefty and _view._hand_target("left")["key"] == "off"
+	var held := _wielded()
+	var held_in := held < 0 or _view.group_slot("hands", "main").is_ancestor_of(_view.row_slot(held))
+	_check.call(in_strip and no_scroll and right_handed and lefty and held_in,
+			"strip: the hands sit above the columns in no scroll, left hand first (the off hand; a left-hander's main) (%s)"
+			% [[in_strip, no_scroll, right_handed, lefty, held_in]])
+	var free: Array = []   # carried, in no hand, not worn, with a row
+	for r in _hands.picker.carried():
+		if not r.is_wielded() and not r.is_off_hand() and not r.is_worn() and _view.row_slot(r.uid) != null:
+			if r.parent != 0:
+				free.push_front(r.uid)   # first: one in a pocket (it stays there when held)
+			else:
+				free.append(r.uid)
+	if free.size() < 2:
+		_check.call(false, "strip: two carried items to hold (%s)" % [free])
+		return
+	var a: int = free[0]
+	var b: int = free[1]
+	_view.select_only(a)
+	var texts: Array = _view.menu_buttons().map(func(x: Button) -> String: return x.text)
+	var bar := _bar_buttons()
+	var off_free := not _hands.picker.carried().any(func(r: ItemRef) -> bool: return r.is_off_hand())
+	var went := _view.hold_in("left") if off_free else "busy"
+	var in_off := _carried(a).size() == 5 and int(_carried(a)[4]) & Snapshot.CARRIED_OFFHAND != 0
+	_view.rebuild()
+	# CDDA keeps it in its pocket (parent unchanged): listed in the off hand all the same, and only there
+	in_off = in_off and _carried(a)[2] != 0 and _view.group_slot("hands", "off").is_ancestor_of(_view.row_slot(a))
+	_view.select_only(a)
+	var after: Array = _view.menu_buttons().map(func(x: Button) -> String: return x.text)
+	_check.call(texts.slice(0, 2) == ["Hold in left hand", "Hold in right hand"] and bar.has("Hold in left hand")
+			and bar.has("Hold in right hand") and went == "hold" and in_off and _view.status == ""
+			and not "Hold in left hand" in after and "Hold in right hand" in after,
+			"strip: Hold in left hand puts one selected item into the left (off) hand; it isn't offered again (%s %s %s %s)"
+			% [texts, went, after, [bar.keys(), in_off, _view.status]])
+	_view.select_only(b)
+	var again := _view.hold_in("left")   # the off hand is full now: CDDA says so
+	_view.rebuild()
+	var note := _view.group_slot("hands", "off").find_child("Refused", true, false) as Label
+	var none := _view.group_slot("hands", "main").find_child("Refused", true, false) == null
+	_check.call(again == "hold" and note != null and note.text == "Your off hand is full." and none
+			and _view.status == "Your off hand is full." and int(_carried(b)[4]) & Snapshot.CARRIED_OFFHAND == 0,
+			"strip: CDDA's refusal shows under that hand (%s %s)" % [again, note.text if note != null else "no note"])
+	_view._hand_why.clear()
+	_view._to_hand("main", a)   # as if a hold of `a` into the main hand were waiting, then one of `b` was sent
+	_view._to_hand("off", b)
+	_view._on_refused(InspectView.HAND, {"item": _ref(a)}, "Late answer.")
+	_view.rebuild()
+	var late := _view.group_slot("hands", "main").find_child("Refused", true, false) as Label
+	_check.call(late != null and late.text == "Late answer."
+			and _view.group_slot("hands", "off").find_child("Refused", true, false) == null,
+			"strip: a refusal that comes late shows under the hand its item was sent to")
+	_view.clear_selection()
+	_view.close()
+	_view.open()
+	_check.call(_view.group_slot("hands", "off").find_child("Refused", true, false) == null
+			and _view.group_slot("hands", "main").find_child("Refused", true, false) == null,
+			"strip: reopening clears the old refusal")
+	_view.close()
+
+
+## The carried item `uid` as an ItemRef (Hands' refusals carry one), null if not carried.
+func _ref(uid: int) -> ItemRef:
+	for r in _hands.picker.carried():
+		if r.uid == uid:
+			return r
+	return null
 
 
 ## Dragging a selected row moves the whole selection, one item after another. After _test_drops: the bottle (with

@@ -10,7 +10,7 @@ extends PanelContainer
 signal new_game(world: String, fresh_world: bool, chargen: bool, world_setup: bool)
 signal load_game(world: String, save: String)
 signal quit_requested
-## "Options (F1)" (G7): main opens the F1 menu, which holds the keys, the HUD and the look / display options.
+## "Options (F1)" (G7): main opens the F1 menu on its Options page (the keys are a page of it too).
 signal options_requested
 ## "Test range" (PLAN.md K7): lead-qa's generated world with everything in it, cheats allowed.
 signal test_range_requested

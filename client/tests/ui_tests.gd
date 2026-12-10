@@ -31,6 +31,7 @@ func run(root: Node, check: Callable) -> void:
 	_test_world_setup()
 	_test_game_over(root)
 	_test_options()
+	_test_options_page(root)
 	_test_cursor_mode()
 	_test_hand_buttons()
 	_test_gun_modes()
@@ -835,12 +836,15 @@ func _test_item_tile() -> void:
 	var none := ItemTile.of(null, null)
 	var empty_pack := ItemTile.of(PackedInt32Array([0, -1, 0, 0, 0, 0, -1]), t)
 	var missing := [ItemTile.of(PackedInt32Array(), t), ItemTile.of({}, t), ItemTile.of("x", t),
-			ItemTile.of(PackedInt32Array([1, 2, 3]), t), ItemTile.of([0, -1, 500, 1, 1, 500, -1, 9], t)]
+			ItemTile.of(PackedInt32Array([1, 2, 3]), t), ItemTile.of([0, -1, 500, 1, 1, 500], t)]
+	var newer := ItemTile.of(PackedInt32Array([0, -1, 0, 0, 0, 0, -1, 1]), t)   # a newer bridge's column after them
 	_check.call(none["level"] == -1.0 and none["amount"] == "" and none["rot"] == -1 and none["grime"] == -1.0
 			and none["temp"] == ItemLook.Temp.NORMAL and not ItemTile.shows(none) and ItemTile.words(none) == ""
 			and missing.all(func(m: Dictionary) -> bool: return m == none)
-			and empty_pack["level"] == 0.0 and empty_pack["amount"] == "" and not ItemTile.shows(empty_pack),
-			"tile: no state, or the wrong size: nothing; an empty container: level 0, no amount, nothing drawn")
+			and empty_pack["level"] == 0.0 and empty_pack["amount"] == "" and not ItemTile.shows(empty_pack)
+			and newer == empty_pack,
+			"tile: no state, or too short: nothing; an empty container: level 0, no amount, nothing drawn; more "
+			+ "columns (item::active) read the same")
 	var out_of_range := ItemTile.of(PackedInt32Array([9, 5000, 1500, 0x7fffffff, 3, 250, 20000]), t)
 	var bad_type := ItemTile.of([0, -1, 500, -4, 0, ItemLook.ML_MAX + 1, -1], t)
 	var junk := ItemTile.of(["hot", 1.5, "250", [1], {}, INF, NAN], t)
@@ -1376,6 +1380,193 @@ func _test_options() -> void:
 	menu.free()
 
 
+## Options page, held keys and narrow windows: a held arrow (key repeats) or the VR stick's repeats step a number on but
+## flip a switch or step a choice once only; the wheel over a slider doesn't change it; the page fits MAX_MIN_W.
+func _test_options_repeat(root: Node) -> void:
+	var dir := preload("res://tests/test_dir.gd")
+	var hs := HudSettings.new()
+	var m := KeyMenu.new()
+	m.save_path = dir.path("options_repeat_keys.json")
+	m.add_hud_settings(hs, dir.path("hud_options_repeat.cfg"))
+	root.add_child(m)
+	m.open()
+	var o := m.options
+	var key := func(code: Key, echo: bool) -> InputEventKey:
+		var k := InputEventKey.new()
+		k.keycode = code
+		k.physical_keycode = code
+		k.pressed = true
+		k.echo = echo
+		return k
+	var row_of := func(c: Control) -> Control:
+		var n: Node = c
+		while n != null and not o._info.has(n):
+			n = n.get_parent()
+		return n
+	o.picked = row_of.call(m.invert_check)
+	var inv0: bool = m.invert_check.button_pressed
+	o.handle_key(key.call(KEY_RIGHT, false))
+	var once: bool = m.invert_check.button_pressed != inv0
+	for i in 5:
+		o.handle_key(key.call(KEY_RIGHT, true))   # held: the OS repeats it
+	var stayed: bool = m.invert_check.button_pressed != inv0
+	o.picked = row_of.call(m.look_slider)
+	var look0: float = m.look_slider.value
+	o.handle_key(key.call(KEY_LEFT, false))
+	o.handle_key(key.call(KEY_LEFT, true))
+	var stepped: bool = m.look_slider.value < look0
+	o.picked = row_of.call(m.invert_check)
+	var inv1: bool = m.invert_check.button_pressed
+	for i in 4:
+		o.change_repeating(1)   # the VR stick held: ui_right every 0.12 s (here at once)
+	var vr_once: bool = m.invert_check.button_pressed != inv1
+	_check.call(once and stayed and stepped and vr_once and not m.look_slider.scrollable,
+			"options page: a held arrow or stick flips a switch once but steps a number on; the wheel scrolls past "
+			+ "sliders (%s %s %s %s)" % [once, stayed, stepped, vr_once])
+	var w := o.get_combined_minimum_size().x
+	_check.call(w <= OptionsList.MAX_MIN_W, "options page: fits a narrow window (%d px wide at least)" % w)
+	m.free()
+
+
+## The game menu's Options page (Esc with nothing open, or F1: main.gd _open_key_menu): every setting the old F1 boxes
+## had is a row "name  value" in its section; the arrows, Enter, the pad and the VR stick pick and change rows, each
+## change saved under the setting's own hud.cfg key; Gameplay > Door drag is a named choice (keep the view still by
+## default); the Keys page is a row or a button away; VR's Keys row (open with PAGE_KEYS) still opens the key list.
+func _test_options_page(root: Node) -> void:
+	print("ui: options page")
+	_test_options_repeat(root)
+	var dir := preload("res://tests/test_dir.gd")
+	var path: String = dir.path("hud_options_page.cfg")
+	var hs := HudSettings.new()
+	var m := KeyMenu.new()
+	m.save_path = dir.path("options_page_keys.json")
+	m.add_hud_settings(hs, path)
+	var h := Hints.new()
+	h.persist = false
+	m.add_hints(h)
+	root.add_child(m)
+	m.open()
+	var o := m.options
+	var key := func(code: Key, echo := false) -> InputEventKey:
+		var k := InputEventKey.new()
+		k.keycode = code
+		k.physical_keycode = code
+		k.pressed = true
+		k.echo = echo
+		return k
+	_check.call(m.showing_options() and m._settings_scroll.visible and not m._scroll.visible
+			and m._title.text.begins_with("Options") and m.page_button.visible and m.page_button.text == "Keys"
+			and not m.reset_button.visible,
+			"options page: the menu opens on Options (not the key list); the bar's Keys button swaps")
+	var want := PackedStringArray(["Gameplay", "Controls", "View", "HUD", "Messages", "Display", "Sound",
+			"Eye tracking", "Debug"])
+	_check.call(o.sections() == want, "options page: the sections, in order (%s)" % [o.sections()])
+	var where := {"Gameplay": [m.real_time_check, m.auto_pause_check, m.drag_view_pick, m.hints_check, m.hints_again],
+			"Controls": [m.keys_row_button, m.look_slider, m.invert_check, m.main_pick, m.menu_pick, m.cursor_check],
+			"View": [m.fov_slider, m.drive_pick, m.top_pick, m.recentre_check],
+			"HUD": [m.compass_slider, m.key_help_check, m.mood_check, m.hurt_check, m.ride_check, m.ride_fp_check],
+			"Messages": m.feed_checks.values(),
+			"Display": [m.fullscreen_check, m.vsync_check, m.scale_slider, m.ui_slider, m.weather_pick, m.flash_check],
+			"Sound": [m.volume_slider, m.ambience_slider], "Eye tracking": m.eye_checks.values(), "Debug": [m.debug_check]}
+	var misplaced := []
+	var count := 0
+	for s: String in where:
+		for c: Control in where[s]:
+			count += 1
+			if o.section_of(c) != s or o.name_of(c) == "":
+				misplaced.append("%s: %s" % [s, o.name_of(c)])
+	_check.call(misplaced.is_empty() and count == o.rows().size() and m.feed_checks.size() == HudSettings.FEED_GROUPS.size()
+			and m.eye_checks.size() == HudSettings.EYE_FEATURES.size(),
+			"options page: every setting has its row in its section, and no row is left over (%d of %d; misplaced %s)"
+			% [count, o.rows().size(), misplaced])
+	_check.call(o.name_of(m.drag_view_pick) == "Door drag" and o.value_text(m.drag_view_pick) == "keep the view still"
+			and m.drag_view_pick.get_item_text(1) == "turn the view with the door" and not hs.drag_turns_view
+			and o.picked == o.rows()[0] and o.value_text(m.mood_check) == "On" and o.value_text(m.feed_checks["info"]) == "Shown",
+			"options page: Door drag shows \"keep the view still\" (the default); switches say On, messages Shown; the first row lit")
+	var seen := [0]
+	m.hud_changed.connect(func() -> void: seen[0] += 1)
+	var used: bool = m.take(key.call(KEY_DOWN)) and m.take(key.call(KEY_DOWN, true))   # held: it repeats
+	var on_drag := o.picked_value() == m.drag_view_pick
+	m.take(key.call(KEY_RIGHT))
+	var back := HudSettings.new()
+	back.load_file(path)
+	var text := FileAccess.get_file_as_string(path)
+	var turned: bool = hs.drag_turns_view and back.drag_turns_view and text.contains("drag_view_v=2") and seen[0] == 1 \
+			and o.value_text(m.drag_view_pick) == "turn the view with the door"
+	m.take(key.call(KEY_ENTER))   # the next choice: round to the first
+	var back2 := HudSettings.new()
+	back2.load_file(path)
+	_check.call(used and on_drag and turned and not hs.drag_turns_view and not back2.drag_turns_view and seen[0] == 2,
+			"options page: Down x2 picks Door drag, Right sets \"turn the view with the door\" (saved beside drag_view_v=2), Enter goes round to keep it still (%s %s %s; %d changes)"
+			% [used, on_drag, turned, seen[0]])
+	var go := func(c: Control) -> void:   # Up / Down to the row of `c`
+		var d: int = o.rows().find(o.row_of(c)) - o.rows().find(o.picked)
+		for i in absi(d):
+			m.take(key.call(KEY_DOWN if d > 0 else KEY_UP))
+	go.call(m.fullscreen_check)
+	var full_picked := o.picked_value() == m.fullscreen_check
+	m.take(key.call(KEY_RIGHT))
+	var full_on := hs.fullscreen and m.fullscreen_check.button_pressed and o.value_text(m.fullscreen_check) == "On"
+	m.take(key.call(KEY_LEFT))
+	var full_off := not hs.fullscreen and o.value_text(m.fullscreen_check) == "Off"
+	go.call(m.look_slider)
+	m.take(key.call(KEY_RIGHT))
+	var faster := is_equal_approx(hs.look_speed, 1.25) and o.value_text(m.look_slider) == "x1.25"
+	for i in 30:
+		m.take(key.call(KEY_LEFT, i > 0))
+	var slowest := is_equal_approx(hs.look_speed, HudSettings.LOOK_SPEEDS.x)
+	var kept := HudSettings.new()
+	kept.load_file(path)
+	_check.call(full_picked and full_on and full_off and faster and slowest and not kept.fullscreen
+			and is_equal_approx(kept.look_speed, HudSettings.LOOK_SPEEDS.x),
+			"options page: a switch flips with Right / Left (On / Off); a number steps and stops at its end, saved (%s %s %s %s %s %.2f)"
+			% [full_picked, full_on, full_off, faster, slowest, hs.look_speed])
+	go.call(m.eye_checks["zoom"])
+	m.take(key.call(KEY_RIGHT))
+	_check.call(m.eye_checks["zoom"].disabled and hs.eye_switch("zoom") and o.picked_value() == m.eye_checks["zoom"],
+			"options page: a greyed-out row (eye tracking off) doesn't change")
+	go.call(m.look_slider)
+	var pad := func(b: JoyButton) -> InputEventJoypadButton:
+		var e := InputEventJoypadButton.new()
+		e.button_index = b
+		e.pressed = true
+		return e
+	var stick := func(a: StringName) -> InputEventAction:
+		var e := InputEventAction.new()
+		e.action = a
+		e.pressed = true
+		return e
+	m.take(stick.call(&"ui_right"))   # the VR stick
+	var vr_step := is_equal_approx(hs.look_speed, HudSettings.LOOK_SPEEDS.x + 0.25)
+	m.take(pad.call(JOY_BUTTON_DPAD_UP))
+	var on_keys_row := o.picked_value() == m.keys_row_button
+	m.take(pad.call(JOY_BUTTON_A))   # Controls > Keys: the key list
+	var keys_page := not m.showing_options() and m._scroll.visible and not m._settings_scroll.visible \
+			and m._title.text == KeyMenu.KEYS_TITLE and m.reset_button.visible and m.page_button.text == "Options"
+	var before := hs.look_speed
+	var arrows_left := not m.take(key.call(KEY_RIGHT)) and hs.look_speed == before   # the Keys page: no rows to change
+	m.page_button.pressed.emit()
+	_check.call(vr_step and on_keys_row and keys_page and arrows_left and m.showing_options(),
+			"options page: the VR stick steps a number, the D-pad picks, A on Controls > Keys shows the key list (arrows change nothing there), the bar's Options button comes back (%s %s %s %s)"
+			% [vr_step, on_keys_row, keys_page, arrows_left])
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	o.row_of(m.volume_slider).gui_input.emit(click)
+	var clicked := o.picked_value() == m.volume_slider
+	m.take(key.call(KEY_ESCAPE))
+	var closed := not m.visible
+	m.open(KeyMenu.PAGE_KEYS)   # VR's Keys row (main.open_ui "keys")
+	var vr_keys := m.visible and not m.showing_options() and m._scroll.visible
+	m.close()
+	m.open()
+	_check.call(clicked and closed and vr_keys and m.showing_options(),
+			"options page: a click on a row picks it; Esc closes; open(PAGE_KEYS) shows the key list, open() Options again (%s %s %s)"
+			% [clicked, closed, vr_keys])
+	m.free()
+	h.free()
+
+
 ## "Time passes..." while the game asks nothing (a long wait or sleep sends no snapshot until it is over).
 func _test_busy_note() -> void:
 	var a := BusyNote.AFTER_MS
@@ -1729,8 +1920,10 @@ func _test_cursor_mode() -> void:
 	dfresh.load_file(dpath)   # a file without the key: the default
 	var dmenu := KeyMenu.new()
 	dmenu.add_hud_settings(dhs, dpath)
-	var shown_off := not dmenu.drag_view_check.button_pressed
-	dmenu.drag_view_check.button_pressed = true   # the F1 box, as a click
+	var shown_off := dmenu.drag_view_pick.selected == 0 \
+			and dmenu.options.value_text(dmenu.drag_view_pick) == "keep the view still"
+	dmenu.drag_view_pick.select(1)
+	dmenu.drag_view_pick.item_selected.emit(1)   # Options > Gameplay > Door drag, as a click
 	var dback := HudSettings.new()
 	var dwhy := dback.load_file(dpath)
 	dmenu.set_option(&"drag_turns_view", 0)   # not a bool: nothing set (an int would pass for false)

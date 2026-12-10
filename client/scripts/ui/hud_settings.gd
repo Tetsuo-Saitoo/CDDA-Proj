@@ -96,7 +96,7 @@ var weather_quality := WeatherView.HIGH
 ## wheel that stays until a click; MENU_LIST CDDA's list. Saved as [controls] context_menu; anything but a whole
 ## number leaves MENU_HOLD, a number out of range is clamped.
 enum { MENU_HOLD, MENU_CLICK, MENU_LIST }
-const MENU_NAMES := ["E: wheel (hold)", "E: wheel (click)", "E: list"]
+const MENU_NAMES := ["wheel: let go of E to pick", "wheel: click to pick", "the game's list"]   # F1 > Object menu (E)
 var context_menu := MENU_HOLD
 ## In first person the mouse looks around and the cursor key (`cursor`, Space) shows the cursor while held
 ## (CursorMode); true: a press shows it and the next hides it. Off unless turned on; saved as [controls]
@@ -123,7 +123,7 @@ var ambience_volume := 1.0
 ## before whatever the switches say. id -> [label, default, tooltip], in the user's order; owners in TASKS.md. Saved
 ## as [eyes] <id>; anything but a real bool, or an unknown id, leaves the default.
 const EYE_FEATURES := {
-	"tracker": ["Use the eye tracker", false, "Lets the features on the right use where you look. Off: none do."],
+	"tracker": ["Use the eye tracker", false, "Lets the features below use where you look. Off: none do."],
 	"zoom": ["Zoom where you look", true, "Holding the zoom key narrows the view toward the spot you look at."],
 	"edge_turn": ["See past the edge", true, "Looking at a screen edge turns the view a little that way (flat screen)."],
 	"labels": ["Name what you look at", true, "A short label over what you look at for a moment."],
