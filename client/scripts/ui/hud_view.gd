@@ -248,10 +248,22 @@ func marks_bottom() -> float:
 ## The left column (body, mood, the feed's text) as drawn on screen; other panels keep off it (RideHud). `all`:
 ## with every feed line, even those keep_feed_above holds back.
 func column_rect(all := false) -> Rect2:
+	return _column_with(feed_rect(all))
+
+
+## The left column with only the feed line keep_feed_above never holds back (the first, as wide as the widest of
+## them): what a panel must not cover, however little room is left (RideHud.place_beside).
+func column_rect_kept() -> Rect2:
+	var f := feed_rect(true)
+	if f.has_area():
+		f.size.y = minf(f.size.y, _feed_pitch() - feed.get_theme_constant("line_spacing"))
+	return _column_with(f)
+
+
+func _column_with(f: Rect2) -> Rect2:
 	var w := 330.0 + (EFFECT_W if data != null and not effect_lines().is_empty() else 0.0)
 	var top := size.y / 2.0 + BODY_TOP + _shift
 	var r := Rect2(global_position + Vector2(12.0, top), Vector2(w, maxf(feed.offset_top - BODY_TOP - _shift, 0.0)))
-	var f := feed_rect(all)
 	return r.merge(f) if f.has_area() else r
 
 

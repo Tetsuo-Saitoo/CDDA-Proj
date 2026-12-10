@@ -3051,12 +3051,12 @@ func _ride_step() -> void:
 		hud_view.keep_feed_above(Rect2())
 		return
 	ride_hud.show_ride(r)
-	var keep: Array[Rect2] = [hud.get_global_rect(), hud_view.column_rect(true)]
+	var keep: Array[Rect2] = [hud.get_global_rect()]
 	for c: Control in [hands_panel, look_panel]:
 		if c.visible:
 			keep.append(c.get_global_rect())
-	ride_hud.place(keep, hands_panel.get_global_rect() if hands_panel.visible else Rect2())
-	hud_view.keep_feed_above(ride_hud.dash_rect())   # where no spot is free (small windows) the feed gives way
+	# off the left column whatever the hands panel's height; where no spot is free (small windows) the feed gives way
+	RideHud.place_beside(ride_hud, hud_view, keep, hands_panel.get_global_rect() if hands_panel.visible else Rect2())
 
 
 ## An item type's name (its id when nameless), "" for an unknown index.

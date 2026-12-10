@@ -33,6 +33,7 @@ var battery_bar: ProgressBar
 var _fuel_rows: Array[Dictionary] = []   # {label, bar}, one per RideInfo.MAX_FUELS, the unused ones hidden
 var _avoid: Array[Rect2] = []
 var _hands := Rect2()
+var _soft: Array[Rect2] = []
 
 
 func _init() -> void:
@@ -72,7 +73,7 @@ func _init() -> void:
 	battery_bar = _bar(box, BATTERY_COLOR)
 	health_label = _label(box, 12, TEXT_COLOR)
 	health_bar = _bar(box, Color.WHITE)
-	resized.connect(func() -> void: place(_avoid, _hands))
+	resized.connect(func() -> void: place(_avoid, _hands, _soft))
 	show_ride(info)
 
 
@@ -156,7 +157,26 @@ func show_ride(r: RideInfo) -> void:
 			fill.bg_color = SpeedGauge.BAND_COLORS[0] if info.health >= 60 else (SpeedGauge.BAND_COLORS[1]
 					if info.health >= 30 else SpeedGauge.BAND_COLORS[2])
 	dash.reset_size()
-	place(_avoid, _hands)
+	place(_avoid, _hands, _soft)
+
+
+## main's placement while the dash shows: off `keep` (screen rects: the HUD's text, the hands panel, the look line)
+## and the left column `hv` draws, its body and the feed line it always keeps (HudView.column_rect_kept), whatever
+## the hands panel's height; the feed's other lines only where no spot is free of them, and then they give way
+## under the dash (HudView.keep_feed_above).
+static func place_beside(h: RideHud, hv: HudView, keep: Array[Rect2], hands: Rect2) -> void:
+	var hard: Array[Rect2] = keep.duplicate()
+	hard.append(hv.column_rect_kept())
+	h.place(hard, hands, [hv.column_rect(true)] as Array[Rect2])
+	hv.keep_feed_above(h.dash_rect())
+
+
+## How much of `rects` (px, overlaps counted twice) `box` covers.
+static func _covered(box: Rect2, rects: Array[Rect2]) -> float:
+	var a := 0.0
+	for r in rects:
+		a += box.intersection(r).get_area()
+	return a
 
 
 ## The dash on screen, as scaled.
@@ -177,11 +197,13 @@ static func scale_for(area: Vector2) -> float:
 ## Puts the dash at the bottom, as near the middle as it can without covering `avoid` (screen rects: the hands
 ## panel, the look line, the HUD's text and left column): the middle, beside a box (right of one on the left half,
 ## left of one on the right), the right edge, nearest the middle first; then above the hands panel on the right;
-## else wherever it covers least (main then cuts the feed: HudView.keep_feed_above). `hands`: the hands panel's
-## screen rect (also in `avoid`), empty when hidden.
-func place(avoid: Array[Rect2], hands := Rect2()) -> void:
+## else wherever it covers least. `soft`: what it may cover where no spot is free of it, counted only between
+## spots that cover as little of `avoid` (the feed's lines that give way: HudView.keep_feed_above). `hands`: the
+## hands panel's screen rect (also in `avoid`), empty when hidden.
+func place(avoid: Array[Rect2], hands := Rect2(), soft: Array[Rect2] = []) -> void:
 	_avoid = avoid
 	_hands = hands
+	_soft = soft
 	var k := scale_for(size)
 	dash.scale = Vector2(k, k)
 	dash.reset_size()
@@ -189,7 +211,9 @@ func place(avoid: Array[Rect2], hands := Rect2()) -> void:
 	var bottom := size.y - MARGIN - dim.y
 	var mid := (size.x - dim.x) / 2.0
 	var xs: Array[float] = [mid, size.x - MARGIN - dim.x]
-	for r in avoid:
+	var boxes: Array[Rect2] = avoid.duplicate()
+	boxes.append_array(soft)
+	for r in boxes:
 		if r.has_area():
 			var x := r.position.x - global_position.x
 			xs.append(x + r.size.x + MARGIN if r.get_center().x - global_position.x < size.x / 2.0 else x - MARGIN - dim.x)
@@ -200,14 +224,13 @@ func place(avoid: Array[Rect2], hands := Rect2()) -> void:
 	if hands.has_area():
 		spots.append(Vector2(size.x - MARGIN - dim.x, hands.position.y - MARGIN - dim.y))
 	var best := Vector2(mid, bottom)
-	var least := INF
+	var least := Vector2(INF, INF)   # px of `avoid`, then of `soft`, covered
 	for p in spots:
 		p = Vector2(clampf(p.x, MARGIN, maxf(size.x - MARGIN - dim.x, MARGIN)),
 				clampf(p.y, MARGIN, maxf(bottom, MARGIN)))
-		var covered := 0.0
-		for r in avoid:
-			covered += Rect2(global_position + p, dim).intersection(r).get_area()
-		if covered < least - 0.5:
-			least = covered
+		var box := Rect2(global_position + p, dim)
+		var c := Vector2(_covered(box, avoid), _covered(box, soft))
+		if c.x < least.x - 0.5 or (c.x <= least.x + 0.5 and c.y < least.y - 0.5):
+			least = c
 			best = p
 	dash.position = best

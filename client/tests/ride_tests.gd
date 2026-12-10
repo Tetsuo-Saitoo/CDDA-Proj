@@ -36,6 +36,8 @@ func run(root: Node, check: Callable, data: Variant) -> void:
 		await _test_place(s, true, false)
 		await _test_place(s, false, false)
 		await _test_place(s, false, true)
+	for hh: float in [50.0, 68.0, 90.0]:
+		await _test_place_hands_h(hh)
 
 
 ## Snapshot keeps player.vehicle_state as sent; on foot, not an object or over 32 keys it's {}, the snapshot stays.
@@ -215,6 +217,43 @@ func _test_hud() -> void:
 	f.free()
 
 
+## 800x450 as in a live game: the left column moved down under a status text, the feed's six messages about as wide
+## as the column; the hands panel (bottom right, 400 wide) `hh` px tall, its one-hand height (50) and a line or two
+## more (a level bar, a fill's title). The dash stays in the window, off the panel, the HUD's text and the left
+## column as drawn (its body and the feed's lines left under the dash, at least the first), however tall the panel.
+func _test_place_hands_h(hh: float) -> void:
+	var s := Vector2(800, 450)
+	var h := RideHud.new()
+	var hv := HudView.new()
+	var hd := HudData.new()
+	var f := Control.new()
+	f.size = s
+	_root.add_child(f)
+	f.add_child(hv)
+	f.add_child(h)
+	hv.data = hd
+	var ev: Array = []
+	for i in HudView.FEED_LINES:
+		ev.append({"kind": "message", "text": "A long line of the message feed, number %d, as wide as they come" % i
+				+ " and wider still"})
+	hd.on_events(ev)
+	h.visible = true
+	h.show_ride(RideInfo.read(CAR, _fuel_name, FACE))
+	await _root.get_tree().process_frame
+	hv.avoid(Rect2(Vector2.ZERO, s * Vector2(1.0, 0.6)))   # a long status text: the left column moves down
+	var hands := Rect2(s.x - 410.0, s.y - 10.0 - hh, 400.0, hh)
+	var text := Rect2(10.0, 10.0, 300.0, 52.0)
+	RideHud.place_beside(h, hv, [text, hands] as Array[Rect2], hands)
+	var r := h.dash_rect()
+	var lines := hv.feed.text.split("\n").size()
+	var inside := Rect2(Vector2.ZERO, s).grow(1.0).encloses(r)
+	var clear := not r.intersects(hands) and not r.intersects(text) and not r.intersects(hv.column_rect())
+	_check.call(inside and clear,
+			"ride HUD 800x450, the hands panel %d px tall: in the window, off the panel, the text and the left column "
+			% hh + "(%s; the column %s; the feed %d lines)" % [r, hv.column_rect(), lines])
+	f.free()
+
+
 ## The dash in the window, off the hands panel (bottom right, 400 wide), the HUD's text and its left column moved
 ## down under a status text: beside the feed's six messages, or with messages too wide for that the feed shows
 ## fewer lines.
@@ -240,8 +279,7 @@ func _test_place(s: Vector2, with_hands: bool, wide: bool) -> void:
 	var hands := Rect2(s.x - 410.0, s.y - 96.0, 400.0, 86.0) if with_hands else Rect2()
 	var text := Rect2(10.0, 50.0, s.x - 22.0, 52.0)
 	var full := hv.column_rect(true)
-	h.place([hands, full, text] as Array[Rect2], hands)
-	hv.keep_feed_above(h.dash_rect())
+	RideHud.place_beside(h, hv, [hands, text] as Array[Rect2], hands)   # as main places it
 	var r := h.dash_rect()
 	var lines := hv.feed.text.split("\n").size()
 	var inside := Rect2(Vector2.ZERO, s).grow(1.0).encloses(r)

@@ -1893,7 +1893,8 @@ func _ride_set_speed() -> void:
 
 
 ## The driving HUD at 1280x720 and 800x450, while driving: in the window and clear of the HUD's text, the left
-## column and the hands panel; F1's "Driving gauge" box hides it and shows it again. The compass reads the camera
+## column and the hands panel, with empty hands, something held, and the hands panel a line taller (as a level bar
+## or a fill's title makes it); F1's "Driving gauge" box hides it and shows it again. The compass reads the camera
 ## that draws the screen. Then the window is as it was.
 func _ride_sizes() -> void:
 	var hud := _ride_hud()
@@ -1903,10 +1904,14 @@ func _ride_sizes() -> void:
 		_check(false, "driving HUD: it shows while driving in the %s view" % _main.view_mode)
 		return
 	var was: Vector2i = root.size
-	for hands: String in ["empty hands", "something held"]:
+	var panel_min: Vector2 = _main.hands_panel.custom_minimum_size
+	for hands: String in ["empty hands", "something held", "the hands panel a line taller"]:
 		if hands == "something held" and not await _hold_something():
 			print("  (nothing could be put into a hand: the driving HUD beside the hands panel not checked)")
 			break
+		if hands == "the hands panel a line taller":   # one line more than it has now (its rows' label)
+			var row: Label = (_main.hands_panel.get("_rows") as Array)[0]["label"]
+			_main.hands_panel.custom_minimum_size.y = _main.hands_panel.size.y + row.size.y
 		for s: Vector2i in [Vector2i(1280, 720), Vector2i(800, 450)]:
 			root.size = s
 			await _frames(4)
@@ -1917,10 +1922,11 @@ func _ride_sizes() -> void:
 				keep.append(_main.hands_panel.get_global_rect())
 			var over := keep.filter(func(k: Rect2) -> bool: return k.has_area() and k.intersects(r))
 			_check(hud.visible and r.has_area() and Rect2(Vector2.ZERO, Vector2(s)).grow(1.0).encloses(r) and over.is_empty()
-					and _main.hands_panel.visible == (hands == "something held"),
+					and _main.hands_panel.visible == (hands != "empty hands"),
 					"driving HUD %dx%d, %s: in the window and clear of the HUD's text, the left column and the hands panel (the HUD at %s; the hands panel %s; the feed %s; overlapping: %s)"
 					% [s.x, s.y, hands, r, _main.hands_panel.get_global_rect() if _main.hands_panel.visible else "hidden",
 					_main.hud_view.call("feed_rect") if _main.hud_view.has_method("feed_rect") else "?", over])
+	_main.hands_panel.custom_minimum_size = panel_min
 	root.size = was
 	await _frames(4)
 	_main.vehicles_view.call("glide", 10.0)   # (the kit's turn rolled the car on: its node up to date again)
