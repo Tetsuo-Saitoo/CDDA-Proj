@@ -33,13 +33,13 @@ const ARGS := {"vr-move": "move", "vr-move-dir": "move_dir", "vr-turn": "turn", 
 		"vr-main-hand": "main_hand", "vr-grip": "grip", "vr-height": "height", "vr-hud": "wrist_hud",
 		"vr-panel-text": "panel_text", "vr-mood": "mood_cues"}
 ## Menu rows that do something instead of holding a value (never saved): key -> what the row says.
-const ACTIONS := {"calibrate": "press to set from your head", "keys": "press to open", "inventory": "press to open",
+const ACTIONS := {"calibrate": "press to set from your head", "options": "press to open", "inventory": "press to open",
 		"map": "press to open",
 		"character": "press to open", "wait": "press to wait (the game asks how long)",
 		"sleep": "press to sleep (the game asks first)",
 		"report": "press to save one", "time": "press to pause / go on (real time)"}
 ## Action rows that open one of the game's own menus on the panel (VrRig.ui_asked): row key -> what is asked for.
-const UI_ROWS := {"keys": "keys", "inventory": "inventory", "character": "character"}
+const UI_ROWS := {"options": "options", "inventory": "inventory", "character": "character"}
 ## Action rows that queue one of CDDA's own actions (VrRig.queue_cdda): row key -> the action; its questions show on
 ## the panel.
 const CDDA_ROWS := {"wait": "wait", "sleep": "sleep"}
@@ -53,7 +53,7 @@ const ROWS := [["move", "Move"], ["move_dir", "Move toward"], ["speed", "Move sp
 		["calibrate", "Calibrate height"], ["inventory", "Inventory"], ["character", "Character"],
 		["map", "Map"],
 		["wait", "Wait"], ["sleep", "Sleep"], ["time", "Time"],
-		["keys", "Keys and HUD settings"],
+		["options", "Options"],
 		["report", "Report a bug"]]
 
 
