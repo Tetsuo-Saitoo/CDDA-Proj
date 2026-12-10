@@ -2232,7 +2232,7 @@ func _test_hurt_cue(root: Node, aim: AimController) -> void:
 	var hs := HudSettings.new()
 	var m := KeyMenu.new()
 	m.add_hud_settings(hs, path)
-	var was_on := hs.hurt_cues and m.hurt_check.button_pressed and m.hurt_check.text == "Hurt tint"
+	var was_on := hs.hurt_cues and m.hurt_check.button_pressed and m.options.name_of(m.hurt_check) == "Hurt tint"
 	m.hurt_check.button_pressed = false
 	var back := HudSettings.new()
 	var why := back.load_file(path)

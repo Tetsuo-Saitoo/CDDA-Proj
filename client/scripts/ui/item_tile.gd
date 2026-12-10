@@ -33,7 +33,7 @@ static func of(state: Variant, tables: IdTables) -> Dictionary:
 	var t := {"level": -1.0, "amount": "", "see_through": false, "liquid": ItemLook.LIQUID_DEFAULT, "contents": "",
 			"sloshes": false,
 			"temp": ItemLook.Temp.NORMAL, "temp_color": CLEAR, "rot": ItemLook.NO_ROT, "rot_color": CLEAR, "grime": -1.0}
-	if not (state is Array or state is PackedInt32Array) or state.size() != S_SIZE:
+	if not (state is Array or state is PackedInt32Array) or state.size() < S_SIZE:   # (more: newer columns)
 		return t
 	var temp := ItemLook.temp_of(state[S_TEMP])
 	t["temp"] = temp

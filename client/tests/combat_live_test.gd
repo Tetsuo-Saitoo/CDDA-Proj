@@ -777,7 +777,7 @@ func _hand_door_live() -> void:
 	var fp: FirstPersonCamera = _main.fp
 	var real := DisplayServer.get_name() != "headless"
 	var view := func() -> Vector2: return Vector2(fp.yaw, fp.pitch)
-	var off_default := not _main.hud_settings.drag_turns_view   # (the user's pick, 2026-12-07)
+	var was: bool = _main.hud_settings.drag_turns_view   # hud.cfg is shared: put back as found (ui_tests check the default)
 	_main.key_menu.set_option(&"drag_turns_view", true)   # on: the first push turns the view too
 	var hold_on: bool = fp.hold_look.is_valid() and fp.hold_look.call()
 	var v0: Vector2 = view.call()
@@ -802,12 +802,13 @@ func _hand_door_live() -> void:
 	var v2: Vector2 = view.call()
 	await _motion(Vector2(12, 0))
 	var turned_after: bool = view.call() != v2 and _main.grab.holds(HandButtons.LEFT)
-	_main.key_menu.set_option(&"drag_turns_view", false)   # back to the default
-	_check(off_default and not hold_on and (turned_on or not real) and hold_off and (still or not real) and not hold_after
-			and (turned_after or not real) and not _main.hud_settings.drag_turns_view,
-			("hands 2b: F1's \"Dragging a door turns the view\" (off by default: %s): on, a push turns the view (%s, hold %s); off, the view holds "
+	var off_now := not _main.hud_settings.drag_turns_view
+	_main.key_menu.set_option(&"drag_turns_view", was)   # as found
+	_check(off_now and _main.hud_settings.drag_turns_view == was and not hold_on and (turned_on or not real) and hold_off and (still or not real) and not hold_after
+			and (turned_after or not real),
+			("hands 2b: F1's \"Dragging a door turns the view\" (found %s, put back): on, a push turns the view (%s, hold %s); off, the view holds "
 			+ "still while the door opens (%s, hold %s); RMB let go, the mouse turns it again with the rock carried (%s, "
-			+ "hold %s); back off%s") % [off_default, turned_on, hold_on, still, hold_off, turned_after, hold_after,
+			+ "hold %s)%s") % [was, turned_on, hold_on, still, hold_off, turned_after, hold_after,
 			"" if real else " (headless: no captured mouse, so the turns aren't seen; the holds are)"])
 	var spot: Vector3i = spots[1]
 	await _face_point(_main.world.coords.ms_center_to_world(spot))

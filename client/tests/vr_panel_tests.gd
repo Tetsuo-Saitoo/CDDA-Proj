@@ -341,13 +341,13 @@ func _test_text_scale() -> void:
 	_frame()
 
 
-## The VR menu's "Inventory", "Character" and "Keys and HUD settings" rows ask main.gd for that menu (VrRig.ui_asked) and close
+## The VR menu's "Inventory", "Character" and "Options" rows ask main.gd for that menu (VrRig.ui_asked) and close
 ## the settings menu, so the laser is free for the panel.
 func _test_ui_rows() -> void:
 	var asked: Array[String] = []
 	var on_ask := func(which: String) -> void: asked.append(which)
 	_rig.ui_asked.connect(on_ask)
-	for want: String in ["inventory", "character", "keys"]:
+	for want: String in ["inventory", "character", "options"]:
 		_rig.press(_rig.left, "menu_button")
 		var open := _rig.menu_open()
 		var row := _rig.menu.row_of(want)

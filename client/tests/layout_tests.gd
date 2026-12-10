@@ -91,13 +91,19 @@ func _test_key_menu(s: Vector2) -> void:
 	f.size = s   # the window shrinks with the menu open
 	for i in 3:
 		await _root.get_tree().process_frame
-	_fits(f, menu, "the F1 menu")
+	_fits(f, menu, "the F1 menu's Options page")
 	var keep := KeyMenu.LIST_MIN_H - 1.0
-	var lists := menu._settings_scroll.size.y >= keep and menu._scroll.size.y >= keep \
-			and menu._settings_scroll.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED \
+	var opts_h := menu._settings_scroll.size.y
+	var opts_ok := menu.showing_options() and menu._settings_scroll.visible and opts_h >= keep \
+			and menu._settings_scroll.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+	menu.show_page(KeyMenu.PAGE_KEYS)
+	await _root.get_tree().process_frame
+	await _root.get_tree().process_frame
+	_fits(f, menu, "the F1 menu's Keys page")
+	var lists := opts_ok and menu._scroll.visible and menu._scroll.size.y >= keep \
 			and menu._scroll.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
-	_check.call(lists, "layout %s: the F1 settings and key list both show and scroll (%.0f, %.0f px)" % [
-			_size_text(s), menu._settings_scroll.size.y, menu._scroll.size.y])
+	_check.call(lists, "layout %s: the F1 Options page and the key list each show and scroll (%.0f, %.0f px)" % [
+			_size_text(s), opts_h, menu._scroll.size.y])
 	menu.show_cheats(true)
 	await _root.get_tree().process_frame
 	await _root.get_tree().process_frame

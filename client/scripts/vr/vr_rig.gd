@@ -75,8 +75,9 @@ extends XROrigin3D
 ## rig is separate from the body).
 
 signal level_changed(z: int)
-## A VR menu row asked for one of the game's own menus (VrSettings.UI_ROWS: "keys" the F1 menu, "inventory" the Tab
-## view, "character" the character screen): main.gd opens it on the panel. The settings menu closes first, so the laser works the panel.
+## A VR menu row asked for one of the game's own menus (VrSettings.UI_ROWS: "options" the game menu's Options
+## page, "inventory" the Tab view, "character" the character screen): main.gd opens it on the panel. The settings
+## menu closes first, so the laser works the panel.
 signal ui_asked(which: String)
 ## A VR-only one-time hint is due (VrGun: the first gun in hand, a mod near it, a vise in reach; Hints.VR_TEXTS ids):
 ## main.gd triggers it in Hints, which shows each once, ever.
