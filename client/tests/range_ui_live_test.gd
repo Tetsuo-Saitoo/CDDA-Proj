@@ -351,7 +351,9 @@ func _drive_live(start: Vector3i) -> void:
 		var saved_top := ""
 		var ride := _ride_hud()   # lead-ui's driving HUD: in first person at the controls only with F1's switch
 		var fp_box := _main.key_menu.get("ride_fp_check") as CheckBox
-		var gauge := [ride.visible] if ride != null else []
+		var gauge := []
+		if ride != null:   # the HUD may show a frame after the view turns to chase: wait for it (never shown: false)
+			gauge.append(await _until(func() -> bool: return ride.visible, SHOW_TIMEOUT_MS))
 		var with_switch := false
 		for n in 3:
 			root.push_input(_key_of(&"view_toggle"))
