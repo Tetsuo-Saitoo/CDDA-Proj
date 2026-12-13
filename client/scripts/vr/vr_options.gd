@@ -80,6 +80,7 @@ func set_value(key: String, v: Variant) -> bool:
 		return false
 	if is_instance_valid(rig):
 		if not rig.set_setting(key, c):
+			_show(key)   # the row goes back to what the rig has
 			return false
 	else:
 		_file = _file.merged({key: c}, true)
