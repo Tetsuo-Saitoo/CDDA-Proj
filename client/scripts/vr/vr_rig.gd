@@ -2352,6 +2352,19 @@ func _settings_changed() -> void:
 		menu.refresh()
 
 
+## Setting `key` changed from outside the headset menu (the Options page's VR section, VrOptions): cleaned
+## (VrSettings.clean), applied now as a menu change is, and saved. False, nothing changed, for a bad key or value.
+func set_setting(key: String, v: Variant) -> bool:
+	var c: Variant = VrSettings.clean(key, v)
+	if c == null or not VrSettings.DEFAULTS.has(key):
+		return false
+	settings[key] = c
+	_settings_changed()
+	if not save_path.is_empty() and not VrSettings.save_file(settings, save_path):
+		push_warning("VR settings: couldn't save " + save_path)
+	return true
+
+
 ## The Eye tracking switches (eye_on), each frame: the eye tracker, zoom, labels, menus by eye, leaning.
 func apply_eye_switches() -> void:
 	gaze.on = eye_feature("tracker")
