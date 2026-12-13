@@ -269,6 +269,12 @@ func _on_click(e: InputEvent, row: Control) -> void:
 		pick(row)
 
 
+## Makes section `title` (its heading) now, after the sections already there, so it keeps its place when its rows
+## come later (KeyMenu: "VR", whose rows VrOptions adds); its rows still go in through add_row.
+func add_section(title: String) -> void:
+	_section(title)
+
+
 ## The box section `title`'s rows go in, made (with its heading) the first time.
 func _section(title: String) -> VBoxContainer:
 	if _sections.has(title):

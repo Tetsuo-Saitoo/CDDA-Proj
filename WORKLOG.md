@@ -1,5 +1,6 @@
 # WORKLOG
 
+- 2026-12-13 — VR: the headset's own settings (turning, comfort, height, hands and the rest) are now also a VR section on the game menu's Options page, on the flat screen and on the headset's Options row; same saved file and values; Calibrate height only works in the headset. Not tried in a headset yet.
 - 2026-12-10 — Range UI live test: the driving HUD check now waits for the HUD in the chase view instead of reading it the same frame the view turns (one failed run on main).
 - 2026-12-10 — Driving HUD: on a small window it no longer covers the left column when the hands panel is a line taller (a level bar); it moves beside the panel and the message feed shows fewer lines instead.
 - 2026-12-10 — VR: the VR menu's "Keys and HUD settings" row is now "Options" and opens the game menu's new Options page. Not tried in a headset yet.

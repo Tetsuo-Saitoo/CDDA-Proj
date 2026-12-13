@@ -18,6 +18,7 @@ extends PanelContainer
 signal closed
 signal hud_changed   # a HudSettings value changed (and was saved)
 signal quit_to_menu   # "Save and quit to menu" pressed (main.gd: CDDA's save and quit)
+signal options_opening   # open(), just before the Options rows are redrawn: rows kept elsewhere read their values (VrOptions)
 
 const SLOTS := 2
 const PAD_SLOTS := 2
@@ -250,6 +251,7 @@ func add_hud_settings(settings: HudSettings, path := HudSettings.FILE) -> void:
 	for id: String in HudSettings.EYE_FEATURES:   # one switch per feature; the first is the master switch
 		var f: Array = HudSettings.EYE_FEATURES[id]
 		eye_checks[id] = _switch("Eye tracking", f[0], settings.eye_switch(id), _on_eye.bind(id), f[2])
+	options.add_section("VR")   # the headset's settings (lead-vr's VrOptions adds the rows, main.gd), before Debug
 	debug_check = _switch("Debug", "Cheats page (testing)", settings.debug_cheats, _on_debug_cheats,
 			"Shows the Cheats button here (testing only; off by default).")
 	_show_eyes()
@@ -698,6 +700,7 @@ func open(page := "") -> void:
 	_axis_held.clear()
 	show_page(page if page == PAGE_KEYS or page == PAGE_OPTIONS else PAGE_OPTIONS)
 	if options != null:
+		options_opening.emit()
 		options.sync()
 		if options.picked == null:
 			options.move(0)   # the first row lit: the arrows start there

@@ -122,7 +122,7 @@ Needs: Visual Studio 2022 Build Tools (C++ workload, CMake, Windows SDK), Git, P
    right pad click left/right turns, held up aims the teleport, down = level down; right menu = level up; left
    pad click = back to the player. **Left menu button** (Index: left stick click) opens the settings in the
    headset: stick up/down picks, left/right or trigger changes, menu closes and saves them to `vr.json` in
-   Godot's user folder. VR always runs in real time: when it pauses (a hostile spotted) the view says so and
+   Godot's user folder (the same settings are under Options > VR, on the flat screen too). VR always runs in real time: when it pauses (a hostile spotted) the view says so and
    the menu opens on its **Time** row (trigger: go on; also pauses). Driving (at a car's controls, CDDA's ^): grip the
    wheel's rim with one or both hands and turn it to steer; the right trigger (main hand) speeds up, the left slows
    down (or right stick forward / back); no walking or teleport while driving. Grip a trunk or box lid's handle and

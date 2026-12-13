@@ -1459,7 +1459,7 @@ func _test_options_page(root: Node) -> void:
 			and not m.reset_button.visible,
 			"options page: the menu opens on Options (not the key list); the bar's Keys button swaps")
 	var want := PackedStringArray(["Gameplay", "Controls", "View", "HUD", "Messages", "Display", "Sound",
-			"Eye tracking", "Debug"])
+			"Eye tracking", "VR", "Debug"])
 	_check.call(o.sections() == want, "options page: the sections, in order (%s)" % [o.sections()])
 	var where := {"Gameplay": [m.real_time_check, m.auto_pause_check, m.drag_view_pick, m.hints_check, m.hints_again],
 			"Controls": [m.keys_row_button, m.look_slider, m.invert_check, m.main_pick, m.menu_pick, m.cursor_check],

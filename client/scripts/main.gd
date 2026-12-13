@@ -144,6 +144,7 @@ var live: LiveSession
 ## never touch the player's saves.
 var cdda_user_dir := ""
 var vr: VrRig
+var vr_options: VrOptions   # the headset's settings as the Options page's VR section (lead-vr)
 var vr_perf: VrPerf
 var flat_cook: VrCook   # E6: the pots' cooking cards on the flat screen (live, no headset); grab.cook picks them
 var _quitting := false
@@ -814,6 +815,8 @@ func _start_vr() -> void:
 	VehicleView.signs_upright(true)   # C5 marks: no roll, no per-eye turn in the headset
 	weather.flash_scale = WeatherView.FLASH_VR   # a full-view flash is harsher in a headset
 	vr.save_path = VrSettings.FILE
+	if vr_options != null:
+		vr_options.rig = vr   # the Options page's VR section changes the rig's settings now
 	vr.body = player_body   # one hand system: the body's arms reach for the VR hands
 	vr.ride = _vr_ride   # C5: standing on the player's vehicle, the rig rides along as it glides
 	vr.ride_square = vehicles_view.square_at   # ... while the head is over one of its cells as drawn
@@ -2580,6 +2583,9 @@ func _setup_hud() -> void:
 	key_menu = KeyMenu.new()
 	key_menu.closed.connect(_on_key_menu_closed)
 	key_menu.add_hud_settings(hud_settings)
+	vr_options = VrOptions.new(key_menu.options)   # the VR section: the file's settings, the rig's once VR is on
+	vr_options.rig = vr
+	key_menu.options_opening.connect(vr_options.refresh)
 	hints = Hints.new()   # G6: one-time tips (the first turn, the first Tab view, the first question)
 	hints.persist = get_tree().get_script() == null   # a test runner's SceneTree script: never the player's file
 	var hints_why := hints.load_file() if hints.persist else ""   # nor read it: runs are the same everywhere
