@@ -874,6 +874,21 @@ func queue_action_at(action: String, square: Vector3i) -> bool:
 	return _sim != null and _sim.has_method("queue_action_at") and _sim.queue_action_at(action, square)
 
 
+## The tag the next item op sent here carries, 1..MAX_ITEM_TAG (0: none): ItemActions sets it for one call, so the
+## op's `item_result` answers with CDDA's reason (contracts/events.md). Used up by that call (_queue_item); ops
+## with a tag argument of their own (consume, the mods, cook) don't read it.
+var next_item_tag := 0
+
+
+## Queues item action `a` with next_item_tag when set (then 0 again). False: no game, or the bridge refused it.
+func _queue_item(a: Dictionary) -> bool:
+	var tag := next_item_tag
+	next_item_tag = 0
+	if tag > 0 and tag <= MAX_ITEM_TAG:
+		a["tag"] = tag
+	return _sim != null and bool(_sim.queue_item_action(a))
+
+
 ## One item by its snapshot handle (uid + itype index), no menus; the sim checks it again and says why not in a
 ## message (contracts/bridge_api.md). JSON numbers arrive as floats: they are made ints here.
 ## Take from square `pos` into hand "pack", "main" or "off". L8: `container` + `container_type` (a handle_ok pair,
@@ -887,14 +902,14 @@ func take_item(uid: float, type: float, pos: Vector3i, hand := "pack", container
 			return false
 		a["container"] = int(container)
 		a["container_type"] = int(container_type)
-	return _sim != null and _sim.queue_item_action(a)
+	return _queue_item(a)
 
 
 ## Put a carried item into a container: a carried one (worn, held), else the one on square `pos`;
 ## `pocket` -1 = CDDA's choice, else an index as the snapshot's carried items give it.
 func put_item(uid: float, type: float, container: float, container_type: float, pos: Vector3i,
 		pocket := -1) -> bool:
-	return _sim != null and _sim.queue_item_action({"op": "put", "item": int(uid), "type": int(type),
+	return _queue_item({"op": "put", "item": int(uid), "type": int(type),
 			"container": int(container), "container_type": int(container_type), "pos": pos, "pocket": pocket})
 
 
@@ -910,13 +925,13 @@ func drop_item(uid: float, type: float, pos: Vector3i, spot := Vector2(-1, -1), 
 		a["spot"] = spot
 		if shelf >= 0:
 			a["shelf"] = shelf
-	return _sim != null and _sim.queue_item_action(a)
+	return _queue_item(a)
 
 
 ## Unload an item (carried, else the one on square `pos`): a gun's magazine whole, a magazine's rounds, to
 ## `hand` ("pack", "main", "off"). An older bridge refuses the op (false).
 func unload_item(uid: float, type: float, pos: Vector3i, hand := "pack") -> bool:
-	return _sim != null and _sim.queue_item_action({"op": "unload", "item": int(uid), "type": int(type),
+	return _queue_item({"op": "unload", "item": int(uid), "type": int(type),
 			"pos": pos, "hand": hand})
 
 
@@ -928,7 +943,7 @@ func unload_item(uid: float, type: float, pos: Vector3i, hand := "pack") -> bool
 func hold_item(uid: float, type: float, hand: String) -> bool:
 	if _sim == null or not hand in ["main", "off"] or not handle_ok(uid, type):
 		return false
-	return bool(_sim.queue_item_action({"op": "hold", "item": int(uid), "type": int(type), "hand": hand}))
+	return _queue_item({"op": "hold", "item": int(uid), "type": int(type), "hand": hand})
 
 
 ## Eat, drink or take carried (or held) `uid` with CDDA's consume rules and move costs, no menu: a container's
@@ -986,19 +1001,19 @@ static func handle_ok(uid: float, type: float) -> bool:
 
 ## Reload a carried item with ammo or a magazine (carried, else the one on square `pos`), as much as fits.
 func reload_item(uid: float, type: float, ammo: float, ammo_type: float, pos: Vector3i) -> bool:
-	return _sim != null and _sim.queue_item_action({"op": "reload", "item": int(uid), "type": int(type),
+	return _queue_item({"op": "reload", "item": int(uid), "type": int(type),
 			"container": int(ammo), "container_type": int(ammo_type), "pos": pos})
 
 
 ## Clear the jam of the wielded gun `uid` (bridge op "clear", CDDA's mend). An older bridge refuses the op (false).
 func clear_item(uid: float, type: float) -> bool:
-	return _sim != null and _sim.queue_item_action({"op": "clear", "item": int(uid), "type": int(type)})
+	return _queue_item({"op": "clear", "item": int(uid), "type": int(type)})
 
 
 ## Throw a carried, unworn item at square `pos` (one you see, on your level, in throw range, not your own):
 ## CDDA's throw without its target menu, one unit of a stack. An older bridge refuses the op (false).
 func throw_item(uid: float, type: float, pos: Vector3i) -> bool:
-	return _sim != null and _sim.queue_item_action({"op": "throw", "item": int(uid), "type": int(type), "pos": pos})
+	return _queue_item({"op": "throw", "item": int(uid), "type": int(type), "pos": pos})
 
 
 ## Pour the liquid out of `uid` (a container, carried or lying on your square or one next to it, e.g. a pot on its
@@ -1007,7 +1022,7 @@ func throw_item(uid: float, type: float, pos: Vector3i) -> bool:
 func pour_item(uid: float, type: float, pos: Vector3i) -> bool:
 	if _sim == null or not handle_ok(uid, type) or not ItemActions.ok_square(pos):
 		return false
-	return bool(_sim.queue_item_action({"op": "pour", "item": int(uid), "type": int(type), "pos": pos}))
+	return _queue_item({"op": "pour", "item": int(uid), "type": int(type), "pos": pos})
 
 
 ## Pour the liquid out of `uid` (as for pour_item) into `container` (carried, or on or next to your square, e.g. a
@@ -1017,8 +1032,8 @@ func pour_into(uid: float, type: float, container: float, container_type: float,
 	if _sim == null or not handle_ok(uid, type) or not handle_ok(container, container_type) or container == uid \
 			or pocket < -1 or pocket > Snapshot.MAX_POCKET:
 		return false
-	return bool(_sim.queue_item_action({"op": "pour", "item": int(uid), "type": int(type),
-			"container": int(container), "container_type": int(container_type), "pocket": pocket}))
+	return _queue_item({"op": "pour", "item": int(uid), "type": int(type),
+			"container": int(container), "container_type": int(container_type), "pocket": pocket})
 
 
 ## L9: cook `recipe` (an id match_recipes listed for this pot) from what pot `uid` lying on `pos` (your square or one

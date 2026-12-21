@@ -73,6 +73,86 @@ class FakeBackend:
 		return queued
 
 
+## A backend with LiveSession's next_item_tag: every op's call carries a tag (used up by the call).
+class TagBackend extends FakeBackend:
+	var next_item_tag := 0
+	var sent_tags: Array = []
+	var refuse_early := false   # hold_item refuses before reading the tag (as LiveSession does a bad handle)
+
+	func take_item(uid: float, type: float, pos: Vector3i, hand := "pack") -> bool:
+		sent_tags.append(next_item_tag)
+		next_item_tag = 0
+		return super(uid, type, pos, hand)
+
+	func hold_item(uid: float, type: float, hand: String) -> bool:
+		if refuse_early:
+			return false
+		sent_tags.append(next_item_tag)
+		next_item_tag = 0
+		return super(uid, type, hand)
+
+
+## Every refusal says why (the user, 2026-12-21: dragging an item onto the off hand while a two-handed gun is wielded
+## said only "That didn't work."). On the live game every op goes with a tag and its item_result's text is the
+## reason, the snapshot never refuses it; a done result finishes it on the next snapshot (which shows it: what reacts
+## to a finish reads the snapshot). No text and no message: what wasn't done. A backend without next_item_tag
+## (MockItems) sends no tag; a tag the backend didn't use isn't left for the next op. Through LiveSession: the tag
+## goes into the bridge's action.
+func _test_tag_all() -> void:
+	var a := ItemActions.new()
+	var b := TagBackend.new()
+	a.backend = b
+	var seen: Array = []
+	a.finished.connect(func(it: ItemRef, op: String) -> void: seen.append(["finished", it.uid, op]))
+	a.refused.connect(func(it: ItemRef, op: String, why: String) -> void: seen.append(["refused", it.uid, op, why]))
+	var result := func(tag: int, amount: int, text: String) -> Dictionary:
+		return {"kind": "item_result", "detail": tag, "amount": amount, "text": text}
+	a.on_snapshot(_snap(5, [], [[31, 8, 0, -1, WIELDED], [32, 9, 0, -1, 0]]))
+	var held := a.hold(ItemRef.on_player(32, 9, 0, -1, 0, SQ), "off")
+	var tag: int = b.sent_tags[-1] if not b.sent_tags.is_empty() else 0
+	var sent: bool = held and tag >= ItemActions.TAG_BASE and b.next_item_tag == 0
+	a.on_snapshot(_snap(6, [], [[31, 8, 0, -1, WIELDED], [32, 9, 0, -1, 0]]))
+	a.on_snapshot(_snap(7, [], [[31, 8, 0, -1, WIELDED], [32, 9, 0, -1, 0]]))
+	var waits := seen.is_empty() and a.pending(32) == "hold"
+	a.on_events([result.call(tag, 0, "Both your hands are on your FN SCAR-H rifle.")])
+	_check.call(sent and waits and seen == [["refused", 32, "hold", "Both your hands are on your FN SCAR-H rifle."]],
+			"item actions: the live game tags every op; the snapshot doesn't refuse it; CDDA's reason from its result (%s %s %s)"
+			% [tag, waits, seen])
+	seen.clear()
+	a.hold(ItemRef.on_player(32, 9, 0, -1, 0, SQ), "off")
+	a.on_events([result.call(b.sent_tags[-1], 0, "")])
+	a.take(ItemRef.on_square(12, 7, SQ))
+	a.on_events([result.call(b.sent_tags[-1], 1, "")])
+	var not_yet := seen.size() == 1 and a.pending(12) == "take"
+	a.on_snapshot(_snap(8, [], [[31, 8, 0, -1, WIELDED], [32, 9, 0, -1, 0]]))
+	_check.call(b.sent_tags.size() == 3 and b.sent_tags[1] != b.sent_tags[2] and not_yet and seen == [
+			["refused", 32, "hold", ItemActions.not_done("hold")], ["finished", 12, "take"]]
+			and not ItemActions.not_done("hold").contains("didn't work"),
+			"item actions: no text and no message: what wasn't done (%s); a done result finishes it on the next snapshot (%s %s)"
+			% [ItemActions.not_done("hold"), not_yet, seen])
+	b.refuse_early = true
+	var early := not a.hold(ItemRef.on_player(32, 9, 0, -1, 0, SQ), "off") and b.next_item_tag == 0
+	b.refuse_early = false
+	var ls := LiveSession.new()
+	var sim := QueueSim.new()
+	ls._sim = sim
+	var la := ItemActions.new()
+	la.backend = ls
+	la.on_snapshot(_snap(5, [], [[32, 9, 0, -1, 0]]))
+	var live := la.hold(ItemRef.on_player(32, 9, 0, -1, 0, SQ), "off")
+	var sent_live: bool = live and sim.sent == [{"op": "hold", "item": 32, "type": 9, "hand": "off",
+			"tag": ItemActions.TAG_BASE}] and ls.next_item_tag == 0
+	ls.free()
+	la.free()
+	_check.call(early and sent_live, "item actions: a tag the backend didn't use is cleared; LiveSession puts it in the "
+			+ "bridge's action (%s %s)" % [early, sim.sent])
+	a.backend = FakeBackend.new()
+	a.take(ItemRef.on_square(13, 7, SQ))
+	_check.call(not (a._pending.get(13, {}) as Dictionary).has("tag"),
+			"item actions: a backend without next_item_tag (MockItems) gets no tag")
+	a.free()
+
+
 ## hold (a hand change): finished when the carried row shows the hand asked for; a row gone from the list is no
 ## hand change: it waits and times out.
 func _test_hold() -> void:
@@ -114,7 +194,7 @@ func _test_hold() -> void:
 	var still := seen.is_empty() and a.pending(31) == "put"
 	now[0] += ItemActions.TIMEOUT_MS + 1
 	a.check_timeouts()
-	_check.call(still and seen == [["refused", 31, "put", ItemActions.DIDNT_WORK]],
+	_check.call(still and seen == [["refused", 31, "put", ItemActions.not_done("put")]],
 			"item actions: a put with nothing changed (same pocket, same hands) is still: refused when its time is up (%s)" % [seen])
 	a.free()
 	# LiveSession.hold_item: the bridge's "hold" op, checked here first
@@ -190,7 +270,7 @@ func _test_consume() -> void:
 	var said: bool = seen[-1] == ["refused", 46, "consume", "You feel sick."]
 	a.consume(ItemRef.on_player(47, 6, 0, -1, 0, SQ))
 	a.on_events([result.call(b.tags[-1], 0, 7)])   # the player said no: no text, no message
-	_check.call(waited and sipped and full and said and seen[-1] == ["refused", 47, "consume", ItemActions.NOT_DONE],
+	_check.call(waited and sipped and full and said and seen[-1] == ["refused", 47, "consume", ItemActions.not_done("consume")],
 			"item actions: consume is judged by its tagged item_result (others and junk ignored): done, CDDA's text, its message, not done (%s)"
 			% [seen])
 	var asking := [true]
@@ -289,6 +369,7 @@ func run(_root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	print("item actions")
 	_test_local()
 	_test_judge()
+	_test_tag_all()
 	_test_messages_timeout()
 	_test_content_ops()
 	_test_throw_pour()
@@ -409,7 +490,8 @@ func _test_judge() -> void:
 	a.on_snapshot(_snap(9, still, []))
 	_check.call(a.pending(12) == "take", "item actions: the same snapshot again doesn't count")
 	a.on_snapshot(_snap(10, still, []))
-	_check.call(seen[-1] == ["refused", 12, "take", ItemActions.DIDNT_WORK], "item actions: still there twice: \"That didn't work.\"")
+	_check.call(seen[-1] == ["refused", 12, "take", "You couldn't pick that up."],
+			"item actions: still there twice, no reason from the game: what wasn't done, not \"That didn't work.\"")
 	a.take(ItemRef.on_square(12, 7, SQ))
 	var dark := _snap(11, [], [])
 	var sm: Snapshot.Submap = dark.submaps[Vector3i.ZERO]

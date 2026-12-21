@@ -83,6 +83,7 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	_test_gun_mods(data)
 	_test_active(data)
 	_test_strip()
+	_test_both_hands(data)
 	await _test_scroll(root, data)
 	_view.free()
 	_hands.free()
@@ -339,6 +340,49 @@ func _test_scroll(root: Node, data: Variant) -> void:
 			sc3.scroll_vertical if sc3 != null else -1])
 	_view.close()
 	_world.apply_snapshot(_snap)
+
+
+## A two-handed weapon in the main hand (the user, 2026-12-21: an FN SCAR showed the off hand as free): the off hand
+## shows CDDA's reason it is taken (Snapshot.player_offhand_blocked) instead of "(empty)"; free again: "(empty)".
+## The field is hostile text: not a String or absent reads as "", colour tags and control or direction characters go,
+## at most 256 characters; never a failed snapshot.
+func _test_both_hands(data: Variant) -> void:
+	var why := "Both your hands are on your FN SCAR-H rifle."
+	var read := func(v: Variant, put: bool) -> Array:
+		var d := _town(data)
+		if put:
+			(d["player"] as Dictionary)["offhand_blocked"] = v
+		var s := Snapshot.from_data(d)
+		return [s.is_valid(), s.player_offhand_blocked]
+	var cases := [read.call(null, false), read.call(42, true), read.call([why], true), read.call(null, true),
+		read.call("x".repeat(300), true), read.call("<color_red>Both your hands</color>\u0007\u202e are busy.", true),
+		read.call(why, true)]
+	_check.call(cases[0] == [true, ""] and cases[1] == [true, ""] and cases[2] == [true, ""] and cases[3] == [true, ""]
+			and cases[4] == [true, "x".repeat(256)] and cases[5] == [true, "Both your hands are busy."]
+			and cases[6] == [true, why],
+			"both hands: player.offhand_blocked read as plain text: absent, a number, a list or null \"\"; cut to 256; tags "
+			+ "and control characters gone (%s)" % [cases.slice(0, 4) + [cases[4][1].length(), cases[5]]])
+	var off_text := func() -> String:
+		var s := _view.group_slot("hands", "off")
+		var b := s.find_child("Blocked", true, false) as Label if s != null else null
+		return b.text.strip_edges() if b != null else ("(empty)" if s != null else "none")
+	var held := _town(data)   # nothing in the hands; the field from the bridge
+	(held["player"] as Dictionary)["offhand_blocked"] = why
+	_world.apply_snapshot(Snapshot.from_data(held))
+	_view.rebuild()
+	var taken: String = off_text.call()
+	var tip := _view.group_slot("hands", "off").tooltip_text
+	_world.apply_snapshot(Snapshot.from_data(_town(data)))
+	_view.refresh()   # a snapshot that frees it: what is drawn changed, so it is rebuilt
+	var was_open := _view.visible
+	_view.visible = true
+	_view._process(0.0)
+	var free: String = off_text.call()
+	_view.visible = was_open
+	_world.apply_snapshot(_snap)
+	_check.call(taken == why and tip == why and free == "(empty)",
+			"both hands: a two-handed weapon held: the off hand shows CDDA's reason it is taken (%s); free again: %s"
+			% [taken, free])
 
 
 ## Uid of the first handle of `type` on square p, -1 if none.

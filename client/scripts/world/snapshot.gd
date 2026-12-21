@@ -191,6 +191,9 @@ var player_gun := {}                       # player.wielded_gun: {type, dirt, fa
                                            # slots, modes + mode_id only when sent}, {} for none
 var player_offhand_gun := {}               # player.offhand_gun (2026-12-01): the off-hand item when it is a gun, as
                                            # player_gun (no fits); {} for none
+## player.offhand_blocked (2026-12-21): CDDA's reason the off hand can't hold anything now ("Both your hands are on
+## your FN SCAR-H rifle.", a broken arm), "" when it can or from an older bridge. plain_text, at most 256 characters.
+var player_offhand_blocked := ""
 ## player.held_lights: what light each hand's item gives, [{hand (HAND_*), luminance (CDDA's, 1..MAX_HELD_LUMINANCE),
 ## flame (it burns: a flare, a torch)}], at most one per hand; [] when none or from an older bridge. Visual only
 ## (HandLights): a bad entry is left out, never a failed snapshot.
@@ -506,6 +509,7 @@ func _read_player(v: Variant) -> void:
 	var og: Variant = (v as Dictionary).get("offhand_gun")
 	if og != null:
 		player_offhand_gun = _read_gun(og, "player.offhand_gun")
+	player_offhand_blocked = plain_text((v as Dictionary).get("offhand_blocked"), 256)
 	player_held_lights = held_lights_from((v as Dictionary).get("held_lights"))
 	_read_body((v as Dictionary))
 	_read_needs((v as Dictionary))
