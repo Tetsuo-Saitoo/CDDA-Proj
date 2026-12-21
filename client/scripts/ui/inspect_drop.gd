@@ -150,7 +150,7 @@ func _drop_one(data: Variant, target: Dictionary, one := true) -> String:
 			var op := hands.move(HAND, it, p["drop"])
 			if op == "" and status == "":
 				_say(CANT)
-			refresh()
+			_redraw()
 			return op
 		"take":
 			_say("")
@@ -160,7 +160,7 @@ func _drop_one(data: Variant, target: Dictionary, one := true) -> String:
 				_say(CANT_TAKE)
 			if not ok:
 				_hand_why[p["hand"]] = status
-			refresh()
+			_redraw()
 			return "take" if ok else ""
 		"hold":
 			_say("")
@@ -170,7 +170,7 @@ func _drop_one(data: Variant, target: Dictionary, one := true) -> String:
 				_say(CANT)
 			if not held:
 				_hand_why[p["hand"]] = status
-			refresh()
+			_redraw()
 			return "hold" if held else ""
 	return ""
 
@@ -191,7 +191,7 @@ func fit(it: ItemRef, gun: ItemRef) -> String:
 		_say(CANT_FIT)
 		return ""
 	_say(GunModFit.fitting_line(snap, it.uid, InventoryModel.clean(it.display_name(tables))))
-	refresh()
+	_redraw()
 	return "mod_add"
 
 
@@ -210,7 +210,7 @@ func take_off(uid: int) -> String:
 		_say(CANT_TAKE_OFF)
 		return ""
 	_say("Taking off the %s." % r["name"])
-	refresh()
+	_redraw()
 	return "mod_remove"
 
 
@@ -227,7 +227,7 @@ func _on_refused(hand: String, target_: Dictionary, reason: String) -> void:
 			_batch_failed = true
 			_batch_bad += 1
 			_batch_why = why
-		refresh()
+		_redraw()
 
 
 ## ItemActions refused an action the view sent without Hands (a batch's unload): the reason, counted. A gun mod's
@@ -236,7 +236,7 @@ func _on_action_refused(item: ItemRef, op: String, reason: String) -> void:
 	if op in ["mod_add", "mod_remove"]:
 		if visible:
 			_say(InventoryModel.clean(reason, MAX_STATUS))
-			refresh()
+			_redraw()
 		return
 	if op != "unload" or _batch_op != "unload" or item == null or item.uid != _batch_now:
 		return
@@ -246,7 +246,7 @@ func _on_action_refused(item: ItemRef, op: String, reason: String) -> void:
 		_batch_failed = true
 		_batch_bad += 1
 		_batch_why = why
-	refresh()
+	_redraw()
 
 
 ## Unloads one item of a batch (`d`: {inspect_uid, type}) into the inventory. Returns "unload" when sent.

@@ -105,8 +105,8 @@ func _target(it: ItemRef) -> Dictionary:
 
 ## `cols` from the newest snapshot, and the rows by uid.
 func _fresh_cols() -> void:
-	cols.clear()
-	_rows_by_uid.clear()
+	cols = []   # new ones: _view_changed keeps the old ones when nothing shown changed
+	_rows_by_uid = {}
 	if hands != null:
 		cols = InventoryModel.columns(hands.picker, hands.world.tables, actions)
 		_add_mod_rows()
@@ -114,6 +114,46 @@ func _fresh_cols() -> void:
 		for g: Dictionary in col["groups"]:
 			for r: Dictionary in g["rows"]:
 				_rows_by_uid[r["uid"]] = r
+
+
+## Whether the newest snapshot changes what the view shows: `cols` afresh, compared with what the last rebuild drew.
+## When it doesn't, `cols` stay the ones the rows on screen were built from.
+func _view_changed() -> bool:
+	var old_cols := cols
+	var old_rows := _rows_by_uid
+	_fresh_cols()
+	if _view_key() != _shown_key:
+		return true
+	cols = old_cols
+	_rows_by_uid = old_rows
+	return false
+
+
+## What a rebuild draws from: `cols` (items as plain values), each listed row's tile and glow, and which hand the
+## strip shows on the left. Two equal keys draw the same rows.
+func _view_key() -> Array:
+	var looks := {}
+	for uid: int in _rows_by_uid:
+		looks[uid] = [is_active(uid), tile_of(uid)]
+	return [bool(main_on_left.call()) if main_on_left.is_valid() else false, _plain(cols), looks]
+
+
+## `v` with every item (ItemRef) as an array of its fields, so two snapshots' rows compare by value.
+static func _plain(v: Variant) -> Variant:
+	if v is ItemRef:
+		var r := v as ItemRef
+		return [r.uid, r.type, r.square, r.carried, r.flags, r.parent, r.cargo, r.pocket, r.spot, r.point, r.size_m]
+	if v is Dictionary:
+		var d := {}
+		for k: Variant in v:
+			d[k] = _plain(v[k])
+		return d
+	if v is Array:
+		var a := []
+		for e: Variant in v:
+			a.append(_plain(e))
+		return a
+	return v
 
 
 ## F1: the wielded gun's installed mods as rows under it (after what is inside it) in the hands column

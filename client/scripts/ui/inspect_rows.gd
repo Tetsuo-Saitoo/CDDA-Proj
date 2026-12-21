@@ -48,10 +48,14 @@ func _show_carry() -> void:
 	_carry_box.tooltip_text = "What you carry, from the game. Past the weight limit you are slowed and tire faster."
 
 
-## Builds the columns again from the newest snapshot (now).
-func rebuild() -> void:
+## Builds the columns again from the newest snapshot (now; `fresh` false: `cols` were just made, _view_changed);
+## each list stays where it was scrolled.
+func rebuild(fresh := true) -> void:
 	_dirty = false
-	_fresh_cols()
+	_forced = false
+	var keep := _scroll_positions()
+	if fresh:
+		_fresh_cols()
 	for box: Control in [_box, _hands_box]:
 		for c in box.get_children():
 			box.remove_child(c)
@@ -65,6 +69,7 @@ func rebuild() -> void:
 	_ticks.clear()
 	_mod_buttons.clear()
 	_col_scroll.clear()
+	_scrolls.clear()
 	_shown.clear()
 	_row_col.clear()
 	_col_uids.clear()
@@ -91,6 +96,48 @@ func rebuild() -> void:
 	if not _row_col.has(_anchor):
 		_anchor = -1
 	_show_selection()
+	_shown_key = _view_key()
+	_hold_scroll(keep)
+
+
+## Each list's scroll now (its key -> scroll_vertical; a list just rebuilt already shows its kept value).
+func _scroll_positions() -> Dictionary:
+	var out := {}
+	for k: String in _scrolls:
+		var sc := _scrolls[k] as ScrollContainer
+		if sc.scroll_vertical > 0:
+			out[k] = sc.scroll_vertical
+	return out
+
+
+## Puts each rebuilt list back where it was scrolled (`keep`, _scroll_positions): at once, its range set from its
+## rows so the new, not yet laid out list doesn't cut the value to 0, and again on the next frame (_scroll_step)
+## if its layout cut it short (fewer rows: as far as they go).
+func _hold_scroll(keep: Dictionary) -> void:
+	_scroll_keep = keep
+	_scroll_frames = SCROLL_HOLD_FRAMES if not keep.is_empty() else 0
+	for k: String in keep:
+		var sc := _scrolls.get(k) as ScrollContainer
+		if sc == null or sc.get_child_count() == 0:
+			continue
+		var bar := sc.get_v_scroll_bar()
+		bar.page = 0.0
+		bar.max_value = maxf(bar.max_value, (sc.get_child(0) as Control).get_combined_minimum_size().y)
+		sc.scroll_vertical = int(keep[k])
+
+
+## Each frame (_process): a list the last rebuild put back that its layout cut short, put back again (a list the
+## player has scrolled since is left alone).
+func _scroll_step() -> void:
+	if _scroll_frames <= 0:
+		return
+	_scroll_frames -= 1
+	for k: String in _scroll_keep:
+		var sc := _scrolls.get(k) as ScrollContainer
+		if sc != null and sc.scroll_vertical < int(_scroll_keep[k]):
+			sc.scroll_vertical = int(_scroll_keep[k])
+	if _scroll_frames == 0:
+		_scroll_keep = {}
 
 
 func _column_ui(col: Dictionary) -> InspectSlot:
@@ -111,6 +158,7 @@ func _column_ui(col: Dictionary) -> InspectSlot:
 	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
 	v.add_child(scroll)
 	_col_scroll[id] = scroll
+	_scrolls[id] = scroll
 	var rows := VBoxContainer.new()
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(rows)
@@ -322,6 +370,7 @@ func _hand_ui(g: Dictionary, side: String) -> InspectSlot:
 		sc.mouse_filter = Control.MOUSE_FILTER_PASS
 		sc.custom_minimum_size.y = mini(list.size(), HAND_ROWS) * (ROW_H + 4.0)
 		v.add_child(sc)
+		_scrolls["hands:" + hand] = sc
 		var rows := VBoxContainer.new()
 		rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sc.add_child(rows)
@@ -372,6 +421,7 @@ func _active_ui() -> Control:
 	sc.mouse_filter = Control.MOUSE_FILTER_PASS
 	sc.custom_minimum_size.y = mini(list.size(), HAND_ROWS) * PIN_ROW_H
 	v.add_child(sc)
+	_scrolls["active"] = sc
 	var rows := VBoxContainer.new()
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.add_child(rows)
