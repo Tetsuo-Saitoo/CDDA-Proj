@@ -178,6 +178,9 @@ func _test_menu(snap: Snapshot) -> void:
 	var bad: bool = m.pointed == ""
 	m.set_read({"ok": false, "vehicle": UID, "error": "busy"})
 	var refused: bool = not m.allowed("o") and m.why_not("o") == "The game couldn't answer (busy)."
+	m.set_read({"ok": false, "vehicle": UID})   # refused with neither CDDA's text nor an error: the flat view's words
+	refused = refused and m.why_not("o") == VehicleWorkData.refusal(VrWorkMenu.NO_REASON) and not m.why_not("o").is_empty() \
+			and VehicleWorkData.refusal(VrWorkMenu.NO_REASON) != VehicleWorkData.refusal({})
 	m.close()
 	m.set_read(VehicleWorkData.stand_in(snap, null, UID, 0))
 	var closed: bool = not m.is_open() and m.read.is_empty() and not m.visible
