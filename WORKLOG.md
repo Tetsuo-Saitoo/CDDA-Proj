@@ -1,5 +1,6 @@
 # WORKLOG
 
+- 2026-12-21 — VR: lighting or putting out a fire by hand, and first aid by hand, no longer say "You can't do that now." when the game won't take the action; they say why (no game running, the game's queue full, too many actions waiting, the item gone). Not tried in a headset yet.
 - 2026-12-20 — Client refactor, no behaviour change: the game menu (`ui/key_menu.gd`, 1015 lines) and the Tab inventory view (`ui/inspect_view.gd`, 1589 lines) are split by feature along an extends chain, each file under 800 lines: key_menu_base / _capture / _options, and inspect_base / _plan / _select / _drop / _rows; the class names and every member stay as they were.
 - 2026-12-13 — VR: the headset's own settings (turning, comfort, height, hands and the rest) are now also a VR section on the game menu's Options page, on the flat screen and on the headset's Options row; same saved file and values; Calibrate height only works in the headset. Not tried in a headset yet.
 - 2026-12-10 — Range UI live test: the driving HUD check now waits for the HUD in the chase view instead of reading it the same frame the view turns (one failed run on main).
