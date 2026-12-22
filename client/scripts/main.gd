@@ -74,6 +74,7 @@ var hands: Hands                  # the hands (mouse, VR controllers): targets, 
 var cursor := CursorMode.new()    # the flat screen's mouse mode: captured in first person, the cursor on demand
 var _window_focused := true   # false while the game window has lost focus: the cursor is freed
 var _aim_hold := false   # HandButtons: a gun hand's press sent CDDA's fire, till the game is back idle after it
+var hover_on := false    # this frame, what is under the crosshair may be outlined (GrabController.update)
 var _aim_button := HandButtons.AIM_BUTTON   # that press's button: held aims, let go fires
 var _aim_press_ms := 0   # when it was pressed (held HOLD_AIM_MS: the aim steadies)
 var _aim_shot := false   # let go: the shot went (CDDA's aiming again after it is cancelled)
@@ -2064,9 +2065,10 @@ func _gun_fired(hand: String) -> void:
 func _update_aim() -> void:
 	aim.first_person = _fp_active()
 	aim.gaze_throw = hud_settings.eye_on("throw_look")   # F1 > Eye tracking; off with the tracker switch (opt-in)
+	var held := _hand_gun_up()
+	aim.held_aim = held != ""   # between CDDA's AIM steps the crosshair stays the aiming one
 	aim.update(get_viewport().get_camera_3d(), Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 	var t := request_ui.target_widget()
-	var held := _hand_gun_up()
 	var attack := (t != null and TargetRequestWidget.is_attack_mode(t.mode)) or held != ""
 	# the request aims the off hand's gun: it comes up instead (between a hand's AIM steps: that button's gun)
 	var off_aims := attack and (aim.aimed_hand if t != null else held) == "off"
@@ -2942,8 +2944,9 @@ func _process(_delta: float) -> void:
 		var o := explosions.shake_offset()
 		cam.h_offset = o.x
 		cam.v_offset = o.y
-	grab.update(get_viewport().get_camera_3d(), _pointer(), _fp_active() and not typing
-			and request_ui.target_widget() == null, Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
+	# what is under the crosshair is outlined, not while aiming (also between a held gun's AIM steps: it blinked)
+	hover_on = _fp_active() and not typing and request_ui.target_widget() == null and not aim.held_aim
+	grab.update(get_viewport().get_camera_3d(), _pointer(), hover_on, Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
 	grab.update_tray(get_viewport().get_camera_3d(), _pointer(), vr != null or key_menu.visible or inspect.visible
 			or character.visible or work_view.visible or map_view.visible or request_ui.visible or main_menu != null)
 	if typing or vr != null or (live != null and not _in_main_loop()):

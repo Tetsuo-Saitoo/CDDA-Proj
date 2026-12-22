@@ -211,9 +211,11 @@ func _hand_gun_live() -> void:
 	_check(held["ok"] and held["kicks"] == 1 and held["steadied"] > 0 and held["lmb"] == 0,
 			("hands: RMB held aims (CDDA's AIM %d time(s)), an LMB click meanwhile fires nothing, letting go fires one "
 			+ "round, nothing open after (%s)") % [held["steadied"], held])
-	_check(held["pose"]["up"] > 0 and held["pose"]["down"] == 0 and held["steadied"] >= 2,
+	_check(held["pose"]["up"] > 0 and held["pose"]["down"] == 0 and held["steadied"] >= 2 and held["pose"]["dot"] == 0
+			and held["pose"]["outline"] == 0,
 			("hands: RMB held, the gun comes up into its aim pose and stays there through CDDA's %d AIM steps till let "
-			+ "go (frames up %d, down %d)") % [held["steadied"], held["pose"]["up"], held["pose"]["down"]])
+			+ "go, the cross steady and nothing outlined under it (frames up %d, down %d, dot %d, outlined %d)")
+			% [held["steadied"], held["pose"]["up"], held["pose"]["down"], held["pose"]["dot"], held["pose"]["outline"]])
 	var enter := await _gun_button("enter", "")
 	_check(enter["ok"] and enter["kicks"] == 0,
 			"hands: RMB held, Enter fires the hidden aiming: one round, letting go after fires no second (%s)" % [enter])
@@ -495,12 +497,18 @@ func _gun_button(kind: String, shot: String) -> Dictionary:
 	var panel := false   # CDDA's aiming panel drawn while the button aims (the user: only the crosshair)
 	# held: each frame from the gun's first coming up till RMB is let go, is it in its aim pose? (it once flickered
 	# down between CDDA's target requests, one per AIM step: the user, 2026-12-07)
-	var pose := {"up": 0, "down": 0}
+	# and the aiming look with it: the cross (not the look-around dot) and no outline under it, through the AIM steps
+	# too (the cross and the outline blinked at each one: the user, 2026-12-21)
+	var pose := {"up": 0, "down": 0, "dot": 0, "outline": 0}
 	var watch := func() -> void:
 		if _main.viewmodel.aimed:
 			pose["up"] += 1
 		elif pose["up"] > 0:
 			pose["down"] += 1
+		if pose["up"] > 0 and not _main.aim.crosshair.show_cross:
+			pose["dot"] += 1
+		if pose["up"] > 0 and _main.hover_on:
+			pose["outline"] += 1
 	match kind:
 		"click":
 			await _mouse(MOUSE_BUTTON_RIGHT, true)
@@ -514,6 +522,7 @@ func _gun_button(kind: String, shot: String) -> Dictionary:
 			panel = _main.request_ui.panel_drawn()
 			if shot != "":
 				await _shot(shot)
+			await _mouse(MOUSE_BUTTON_RIGHT, true)   # a repeated press while held (a mouse's own repeat): no new aim
 			await _mouse(MOUSE_BUTTON_LEFT, true)
 			await _mouse(MOUSE_BUTTON_LEFT, false)
 			await create_timer(1.0).timeout

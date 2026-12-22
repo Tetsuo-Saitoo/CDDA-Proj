@@ -93,6 +93,11 @@ var shot_aim := {}                # the last client-flown FIRE: {origin, sight (
 var melee_aim := {}               # the last aimed strike: {square, uid, part, quality, want, time msec} (melee_from)
 var dispersion := 0.0             # arcmin, from the last target request (0 = none / old bridge)
 var shown_dispersion := 0.0       # dispersion while a fire-mode target request shows, else 0 (viewmodel sway)
+## A gun's button holds its aim (main.gd's _hand_gun_up, set each frame before update): between CDDA's AIM steps
+## (each answers its target request, the next comes a moment later) the aiming look stays: the cross, its spread,
+## the sway and the target marker as the last request left them, not the look-around dot (it flickered at each
+## step: the user, 2026-12-21).
+var held_aim := false
 var _sim_rolls := false           # the last target request had `dispersion`: shot requests will follow FIRE
 var _wielded_fires := true        # the last target request fires the wielded gun (`weapon_wielded`)
 var aimed_hand := ""              # the last target request's aimed gun (`hand`: "main" / "off"; "" none: a throw, a turret)
@@ -176,12 +181,16 @@ func aim_point(cam: Camera3D, mouse: Vector2, captured: bool) -> Vector2:
 ## Per frame: crosshair, FPS aim (cursor follows the crosshair) and the cursor marker.
 func update(cam: Camera3D, captured: bool) -> void:
 	var t := request_ui.target_widget()
-	crosshair.show_cross = t != null
-	crosshair.dot = captured and t == null   # the mouse looks around (CursorMode): a dot where you point
-	crosshair.visible = first_person and not _top() and (t != null or crosshair.dot or crosshair.marking()
+	var aiming := t != null or held_aim
+	crosshair.show_cross = aiming
+	crosshair.dot = captured and not aiming   # the mouse looks around (CursorMode): a dot where you point
+	crosshair.visible = first_person and not _top() and (aiming or crosshair.dot or crosshair.marking()
 			or crosshair.noting())
 	crosshair.aiming = captured
-	shown_dispersion = dispersion if t != null and t.mode == "fire" else 0.0
+	if t != null:
+		shown_dispersion = dispersion if t.mode == "fire" else 0.0
+	elif not held_aim:
+		shown_dispersion = 0.0   # (held between AIM steps: the last request's stays)
 	var spread := 0.0
 	if crosshair.visible and shown_dispersion > 0.0 and cam != null \
 			and cam.projection == Camera3D.PROJECTION_PERSPECTIVE:
@@ -190,7 +199,8 @@ func update(cam: Camera3D, captured: bool) -> void:
 		spread = ShotError.spread_pixels(_vertical_fov(cam, vp), h, shown_dispersion)
 	crosshair.spread_px = spread
 	if t == null:
-		_marker.visible = false
+		if not held_aim:
+			_marker.visible = false
 		return
 	var gs: Variant = gaze_square() if t.mode in GAZE_THROW_MODES else null
 	if gs != null:

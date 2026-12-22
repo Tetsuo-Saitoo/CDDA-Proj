@@ -120,6 +120,7 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	_test_corpses(root, world, d, tables)
 	_test_explosions(root, world, tables, me)
 	_test_offhand_gun(root, aim, tables)
+	_test_held_aim(aim, ui, cam, me)
 	aim.crosshair.free()
 	for n: Node in [cam, aim, ui, world]:
 		n.free()
@@ -1960,6 +1961,34 @@ func _test_viewmodel_mods(root: Node, tables: IdTables) -> void:
 			and back and gone, "viewmodel mods: boxes at slots, a sight raises the aim (%s %s %s %s %s %s %s %s %s %s)"
 			% [bare, muzzle_only, two, over, p, raised, kept, melee, back, gone])
 	vm.free()
+
+
+## A gun's button held (main.gd's _hand_gun_up: AimController.held_aim): each AIM step answers CDDA's target request
+## and the next comes a moment later; in between the aiming look holds (the cross, its spread, the sway, the marker),
+## not the look-around dot (it flickered at each step: the user, 2026-12-21). Let go: the dot again.
+func _test_held_aim(aim: AimController, ui: RequestUI, cam: Camera3D, me: Vector3i) -> void:
+	var req := {"id": 31, "kind": "target", "mode": "fire", "origin": me, "cursor": me + Vector3i(2, 0, 0), "range": 10,
+			"candidates": [], "actions": PackedStringArray(["AIM", "FIRE"]), "allow_cancel": true, "dispersion": 120.0}
+	aim.on_request(req)
+	ui.show_request(req)
+	aim.first_person = true
+	aim.update(cam, true)
+	var up := [aim.crosshair.show_cross, aim.crosshair.dot, aim.shown_dispersion, aim._marker.visible]
+	ui.clear()   # the AIM step answered it: no target request for a moment
+	aim.set("held_aim", true)
+	var steps := []
+	for i in 3:
+		aim.update(cam, true)
+		steps.append([aim.crosshair.show_cross, aim.crosshair.dot, aim.shown_dispersion, aim._marker.visible,
+				aim.crosshair.visible])
+	aim.set("held_aim", false)
+	aim.update(cam, true)
+	var after := [aim.crosshair.show_cross, aim.crosshair.dot, aim.shown_dispersion, aim._marker.visible]
+	var held_look := [true, false, 120.0, true, true]
+	_check.call(up == [true, false, 120.0, true] and steps == [held_look, held_look, held_look]
+			and after == [false, true, 0.0, false],
+			"held aim: between CDDA's AIM steps the cross, spread and marker stay (%s, %s); let go, the dot (%s)"
+			% [up, steps, after])
 
 
 ## The off hand's gun on the flat screen (main.gd's off_viewmodel): drawn on the other side from the main hand's,
