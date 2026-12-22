@@ -1695,7 +1695,7 @@ func fire_press(c: XRController3D) -> bool:
 			return true
 		"refused":
 			_feel(c)
-			say(i, "You can't do that now.")
+			say(i, fire.why)
 			return true
 	return false
 
