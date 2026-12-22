@@ -559,7 +559,8 @@ func _real_time_live() -> void:
 ## the feed (which stay in the window too), and a warning (put into HudData by hand: only its place is checked) sits
 ## under the text, in the window; the F1 menu fits the window, and its
 ## settings rows and its key list scroll to their last row; with Key help off (saved in this run's hud.cfg) the text
-## is shorter and has the one short line; the Cheats page fits and scrolls to its last row; the inventory's list
+## is shorter and ends with the key that brings it back, and that key (key_help_toggle) flips it in play the same way;
+## the Cheats page fits and scrolls to its last row; the inventory's list
 ## fits and its picked last row is in sight. Then the window is as it was.
 func _small_window_live() -> void:
 	var km := _main.key_menu
@@ -576,7 +577,7 @@ func _small_window_live() -> void:
 	var hv := _main.hud_view
 	var was: Vector2i = root.size
 	var path: String = UserFiles.at(km.hud_path)
-	var short := str((Main as Script).get_script_constant_map().get("KEY_HELP_SHORT", "?"))
+	var short: String = Main.key_help_back(InputActions.prompt_of(&"key_help_toggle"))
 	var f1 := InputEventKey.new()
 	f1.keycode = InputActions.MENU_KEY
 	f1.physical_keycode = InputActions.MENU_KEY
@@ -641,13 +642,31 @@ func _small_window_live() -> void:
 		await create_timer(0.6).timeout
 		var short_lines := hud.get_line_count()
 		var short_end := hud.get_global_rect().end.y
-		var short_ok: bool = hud.text.contains(short) and short_lines <= lines and win.grow(1.0).encloses(hud.get_global_rect())
+		var short_ok: bool = hud.text.ends_with(short) and not hud.text.contains(Main.KEY_HELP_SHORT) \
+				and win.grow(1.0).encloses(hud.get_global_rect())
 		kh.button_pressed = true
 		await create_timer(0.6).timeout   # (a client may pick the text that fits a few times a second)
 		_check(not km.visible and off_saved and short_ok and _cfg_bool(path, "hud", "key_help", true)
-				and hud.get_line_count() >= short_lines,
+				and not hud.text.ends_with(short),
 				"layout %s: Key help off (saved under [hud]) leaves the one short line: %d lines down to y %.0f, %d with it on; on again (saved): as before (%d lines)"
 				% [tag, short_lines, short_end, lines, hud.get_line_count()])
+		# the key help key in play: off (saved, F1's switch follows), the text as short; pressed again: on
+		var toggle := InputActions.slots(&"key_help_toggle")
+		var key: InputEventKey = toggle[0] as InputEventKey if not toggle.is_empty() else null
+		await _press(key, true)
+		await _press(key, false)
+		await create_timer(0.6).timeout
+		var key_off: bool = not kh.button_pressed and not _main.hud_settings.key_help \
+				and _cfg_bool(path, "hud", "key_help", false) and hud.text.ends_with(short) \
+				and not hud.text.contains(Main.KEY_HELP_SHORT)
+		var key_off_lines := hud.get_line_count()
+		await _press(key, true)
+		await _press(key, false)
+		await create_timer(0.6).timeout
+		_check(key != null and key_off and kh.button_pressed and _cfg_bool(path, "hud", "key_help", true)
+				and not hud.text.ends_with(short),
+				"layout %s: the key help key (%s) turns it off in play (saved, F1's switch off, %d lines ending \"%s\") and on again (%d lines)"
+				% [tag, InputActions.key_of(&"key_help_toggle"), key_off_lines, short, hud.get_line_count()])
 		# the Cheats page
 		root.push_input(f1)
 		await _frames(2)

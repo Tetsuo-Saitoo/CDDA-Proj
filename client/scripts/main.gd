@@ -2983,7 +2983,7 @@ func _process(_delta: float) -> void:
 	var hands := "" if live == null else "in hands: " + _wielded_name()
 	var on := hud_settings.key_help
 	var texts := hud_texts(on, status, info, _help() if on else "", vr_line,
-			_act_help() if on and live != null else "", hands)
+			_act_help() if on and live != null else "", hands, InputActions.prompt_of(&"key_help_toggle"))
 	var now := Time.get_ticks_msec()
 	if now - _hud_fit_ms >= HUD_FIT_MS or texts.size() != _hud_fit_n:   # measuring wraps the text: not every frame
 		_hud_fit_ms = now
@@ -2999,18 +2999,40 @@ func _process(_delta: float) -> void:
 
 
 ## The HUD's text along the top, longest first; main shows the longest that fits above the left column (which
-## moves down under it, HudView.avoid): all the key help, then without CDDA's keys (`act`), then one short line
-## (the only one with F1 > HUD > Key help off), then the status alone.
+## moves down under it, HudView.avoid): all the key help, then without CDDA's keys (`act`), then one short line,
+## then the status alone. With F1 > HUD > Key help off (or its key `toggle`, that key's name, pressed in play) no
+## key help: only "<toggle> key help" at the end of the last line, naming the key that brings it back.
 static func hud_texts(key_help: bool, status: String, info: String, help: String, vr_line: String, act: String,
-		hands: String) -> PackedStringArray:
+		hands: String, toggle := "") -> PackedStringArray:
 	var out := PackedStringArray()
-	if key_help:
-		if not act.is_empty():
-			out.append(hud_lines([status, info, help, vr_line, act, hands]))
-		out.append(hud_lines([status, info, help, vr_line, hands]))
+	if not key_help:
+		var back := key_help_back(toggle)
+		out.append(_line_end(hud_lines([status, info, vr_line, hands]), back))
+		out.append(_line_end(status, back))
+		return out
+	if not act.is_empty():
+		out.append(hud_lines([status, info, help, vr_line, act, hands]))
+	out.append(hud_lines([status, info, help, vr_line, hands]))
 	out.append(hud_lines([status, info, KEY_HELP_SHORT, vr_line, hands]))
 	out.append(hud_lines([status, KEY_HELP_SHORT]))
 	return out
+
+
+## What the key help key says in play: on or off (off: which key brings it back); a failed save says so.
+static func key_help_note(on: bool, toggle: String, save_error: String) -> String:
+	var bound := not toggle.is_empty() and toggle != "-"
+	var t := "Key help on" if on else ("Key help off: %s turns it on" % toggle if bound else "Key help off: F1 turns it on")
+	return t if save_error.is_empty() else "%s (not saved: %s)" % [t, save_error]
+
+
+## What Key help off leaves: "<key> key help" for the key that turns it on again; F1's way when that key is unbound.
+static func key_help_back(toggle: String) -> String:
+	return KEY_HELP_BACK % toggle if not toggle.is_empty() and toggle != "-" else KEY_HELP_SHORT
+
+
+## `text` with `tail` at the end of its last line (alone when `text` is empty).
+static func _line_end(text: String, tail: String) -> String:
+	return tail if text.is_empty() else text + "   " + tail
 
 
 ## `parts` that aren't empty, one to a line.
@@ -3075,6 +3097,7 @@ func _itype_name(type: int) -> String:
 
 ## The key help when F1 > HUD > Key help is off, or there's no room for more.
 const KEY_HELP_SHORT := "Esc back / menu  F1 keys, HUD, key help"
+const KEY_HELP_BACK := "%s key help"   # Key help off: the key that turns it on again (hud_texts)
 
 
 ## The status and controls text along the top: as wide as the window, under the compass's hostile markers, wrapped
@@ -3124,7 +3147,8 @@ func _help() -> String:
 		out += "%s move  %s/%s up/down  %s fast  wheel speed  %s level  %s roofs  %s reload  %s player  %s first person" % [
 				walk, k.call(&"fly_up"), k.call(&"fly_down"), k.call(&"move_fast"), cut, k.call(&"roofs_toggle"),
 				k.call(&"reload"), k.call(&"frame_player"), k.call(&"view_toggle")]
-	return out + "  Esc back / menu  F1 keys, HUD"
+	var hide_key := k.call(&"key_help_toggle") as String
+	return out + "  Esc back / menu  F1 keys, HUD" + ("  %s hide this" % hide_key if hide_key != "-" else "")
 
 
 ## Live game: the CDDA action keys and the hands, from the current bindings.
@@ -3204,6 +3228,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if InputActions.pressed(event, &"classic_view"):
 		classic.toggle()
+		return
+	if InputActions.pressed(event, &"key_help_toggle"):
+		grab.flash(key_help_note(key_menu.toggle_key_help(), InputActions.prompt_of(&"key_help_toggle"),
+				key_menu.key_help_error), not key_menu.key_help_error.is_empty())   # saved; F1's switch follows
 		return
 	if InputActions.pressed(event, ClockControl.TOGGLE):
 		_toggle_real_time()
