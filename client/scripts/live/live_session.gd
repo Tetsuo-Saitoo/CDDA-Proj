@@ -77,6 +77,7 @@ var _map_tag := 0            # G5 slice 2: the last tag a map write carried
 var _map_origin := Vector3i.ZERO
 const MAX_QUERIES := 8          # the bridge refuses more pending ones
 const MAX_PART_LEN := 32   # consume's body part id (the bridge's cap)
+const MAX_USE_METHOD := 64   # use's method (the bridge's max_use_method_bytes)
 const MAX_ITEM_TAG := 2147483647   # place / spot ops carry a tag 1..this, given back in their item_result
 const MAX_COOK_BATCH := 20         # L9: the bridge's cook `batch` range is 1..this
 const MAX_RECIPE := 128            # L9: a recipe id's bytes
@@ -947,6 +948,23 @@ func consume_item(uid: float, type: float, tag := 0, part := "") -> bool:
 		a["tag"] = tag
 	if part != "":
 		a["part"] = part
+	return bool(_sim.queue_item_action(a))
+
+
+## Click-to-use (lead-combat): use `uid`, held in the main or off hand, by CDDA's own use (bridge op "use"). `method`
+## "" its main use, "menu" CDDA's menu of its uses, else one of its use ids (letters, digits, _ and -, at most
+## MAX_USE_METHOD; the sim checks it is one of the item's). `tag` 1..MAX_ITEM_TAG answers with an item_result (0: none).
+## An older bridge refuses the op (false).
+func use_item(uid: float, type: float, tag := 0, method := "") -> bool:
+	if _sim == null or not handle_ok(uid, type) or tag < 0 or tag > MAX_ITEM_TAG or method.length() > MAX_USE_METHOD:
+		return false
+	if method != "" and not ItemActions.use_method_ok(method):
+		return false
+	var a := {"op": "use", "item": int(uid), "type": int(type)}
+	if tag > 0:
+		a["tag"] = tag
+	if method != "":
+		a["method"] = method
 	return bool(_sim.queue_item_action(a))
 
 

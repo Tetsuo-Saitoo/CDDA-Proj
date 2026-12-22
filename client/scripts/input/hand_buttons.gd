@@ -7,6 +7,9 @@ extends RefCounted
 ## - a gun wielded, its hand's button (gun_button: the main hand's; user, 2026-12-01): a click fires at the
 ##   crosshair at once; held, it aims (CDDA's fire targeting, steadied a step at a time while held); let go, it fires;
 ##   Esc while held cancels; CDDA's aiming again after the shot is cancelled unless the button is pressed again;
+## - not a weapon, with a main use (IdTables.Def.main_use: food, a book, a use action; also food or drink in a
+##   container, main.gd): CDDA's own use of it, even with a creature in reach (click-to-use, user 2026-12-21;
+##   HandUse: held, its menu of uses instead);
 ## - a creature in reach: struck with what the hand holds, or punched (a crowbar is a tool and a weapon);
 ## - a tool or container (USE_CATEGORIES): CDDA's examine of the square you face (USE_ACTION by queue_action_at:
 ##   CDDA's own menus and prompts, nothing starts without them; not E's fp3d_use, which fills, pours and siphons
@@ -44,23 +47,28 @@ static func gun_button(left_hand_main: bool) -> StringName:
 	return LEFT if left_hand_main else RIGHT
 
 
-## What a hand holding an item of `def` (null: nothing) does with a click: "empty", "gun", "use" or "strike".
+## What a hand holding an item of `def` (null: nothing) does with a click: "empty", "gun", "item" (not a weapon, with
+## a main use: click-to-use), "use" or "strike". A weapon (IdTables.Def.weapon) keeps its click.
 static func kind_of(def: IdTables.Def) -> String:
 	if def == null:
 		return "empty"
 	if def.gun != "":
 		return "gun"
+	if def.weapon == 0 and def.main_use != IdTables.MAIN_USE_NONE:
+		return "item"
 	if def.category in USE_CATEGORIES:
 		return "use"
 	return "strike"
 
 
-## A press of `button`: "aim", "use", "strike", "grab" (else stairs) or "stairs" (only stairs, if any). `kind`: what
-## that hand holds (kind_of); `gun_wielded`: a gun in the main hand; `creature`: an aimed strike would reach a
-## creature under the crosshair (click_strike not "").
+## A press of `button`: "aim", "item" (click-to-use), "use", "strike", "grab" (else stairs) or "stairs" (only stairs,
+## if any). `kind`: what that hand holds (kind_of); `gun_wielded`: a gun in the main hand; `creature`: an aimed
+## strike would reach a creature under the crosshair (click_strike not "").
 static func plan(button: StringName, kind: String, gun_wielded: bool, creature: bool, gun_hand := AIM_BUTTON) -> String:
 	if button == gun_hand and gun_wielded:
 		return "aim"
+	if kind == "item":
+		return "item"
 	if creature:
 		return "strike"
 	if kind == "use":

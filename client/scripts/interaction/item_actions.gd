@@ -37,7 +37,9 @@ const NOT_DONE := "Not done."
 ## Ops sent with a `tag` and judged by the bridge's `item_result` for it (contracts/events.md): done, or refused
 ## with its text (or the last message since, or NOT_DONE when the player said no to CDDA's question). The
 ## snapshot can still finish one early (the item gone), never refuse it; a sip of a bottle doesn't show there.
-const TAGGED_OPS := ["consume", "mod_add", "mod_remove"]
+const TAGGED_OPS := ["consume", "mod_add", "mod_remove", "use"]
+## use: the longest method sent (the bridge's max_use_method_bytes).
+const MAX_USE_METHOD := 64
 const MAX_TAG := 2147483647
 ## Tags from here up: ItemPlacer counts its own from 1 on the same event stream.
 const TAG_BASE := 1 << 30
@@ -220,6 +222,27 @@ func consume(item: ItemRef, part := "") -> bool:
 		return false
 	return _send("consume", item, null, Vector2(-1, -1), "consume_item", [float(item.uid), float(item.type)],
 			[part] if part != "" else [])
+
+
+## Click-to-use (lead-combat): uses `item`, held in the main or off hand, by CDDA's own use (bridge op "use": food
+## eaten, a book read, a tool's use run; its prompts real requests, its time and charges). `method` "": its main use
+## (the first use its data lists); "menu": CDDA's menu of its uses; else one of its use ids (use_method_ok). Backend
+## method use_item(uid, type, tag[, method]) (LiveSession has it); judged by its item_result (TAGGED_OPS): a refusal
+## carries CDDA's reason.
+func use(item: ItemRef, method := "") -> bool:
+	if not _ok_ref(item) or not item.carried or method.length() > MAX_USE_METHOD \
+			or (method != "" and not use_method_ok(method)):
+		return false
+	return _send("use", item, null, Vector2(-1, -1), "use_item", [float(item.uid), float(item.type)],
+			[method] if method != "" else [])
+
+
+## "menu", or a use id: letters, digits, _ and - (as the bridge checks).
+static func use_method_ok(method: String) -> bool:
+	for c in method:
+		if not (c == "_" or c == "-" or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9")):
+			return false
+	return method != ""
 
 
 ## Gun modification by hand: fits the carried gunmod `mod` onto the wielded gun `gun` (bridge op "mod_add": CDDA's
