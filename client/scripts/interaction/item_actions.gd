@@ -31,12 +31,21 @@ const M_INFO := 4                  # CDDA's game_message_type m_info: every refu
 const HANDS := ["pack", "main", "off"]
 const SPOT_MAX := 0.999
 const MAX_SHELF := Snapshot.MAX_SHELF   # L8: a furniture shelf (WorldView.shelf_at's numbering); the bridge keeps 0..15
-const DIDNT_WORK := "That didn't work."
 const NO_ANSWER := "No answer from the game."
 const NOT_DONE := "Not done."
+## Why an op wasn't done when nothing from the game says why (no reason in its item_result, no message from CDDA, or
+## a backend without results): what didn't happen, never "that didn't work" (the user, 2026-12-21).
+const NOT_DONE_BY_OP := {
+	"take": "You couldn't pick that up.", "put": "It didn't go in.", "drop": "You couldn't put it down there.",
+	"unload": "Nothing came out of it.", "reload": "Nothing was loaded.", "hold": "You couldn't hold that there.",
+	"throw": "You couldn't throw that.", "pour": "Nothing was poured.", "clear": "The jam wasn't cleared.",
+	"consume": "You didn't eat or drink it.", "mod_add": "The mod wasn't fitted.",
+	"mod_remove": "The mod didn't come off.", "use": "It wasn't used.",
+}
 ## Ops sent with a `tag` and judged by the bridge's `item_result` for it (contracts/events.md): done, or refused
-## with its text (or the last message since, or NOT_DONE when the player said no to CDDA's question). The
-## snapshot can still finish one early (the item gone), never refuse it; a sip of a bottle doesn't show there.
+## with its text (or the last message since, or the op's NOT_DONE_BY_OP line). The snapshot can still finish one
+## early (the item gone), never refuse it; a sip of a bottle doesn't show there. On the live game every other op is
+## tagged too (a backend with `next_item_tag`, LiveSession), so each refusal carries CDDA's reason.
 const TAGGED_OPS := ["consume", "mod_add", "mod_remove", "use"]
 ## use: the longest method sent (the bridge's max_use_method_bytes).
 const MAX_USE_METHOD := 64
@@ -370,6 +379,9 @@ func on_snapshot(snap: Snapshot) -> void:
 		var e: Dictionary = _pending[uid]
 		if snap.seq <= e["seq"]:
 			continue
+		if e.get("result_done", false):
+			done.append([e, ""])   # CDDA said done (its item_result); this newer snapshot shows it
+			continue
 		match _where(e, snap):
 			Where.MOVED:
 				done.append([e, ""])
@@ -431,11 +443,18 @@ func _tagged_result(ev: Dictionary) -> Array:
 		if e.get("tag", 0) != t:
 			continue
 		if int(amount) == 1:
-			return [e, ""]
+			if e["op"] in TAGGED_OPS:
+				return [e, ""]
+			# done; finished on the first snapshot after this one (on_snapshot): the result comes before the snapshot
+			# that shows it, and what follows a finish (Hands, the VR hands, the Tab view) reads the snapshot
+			e["result_done"] = true
+			e["seq"] = _seq
+			return []
 		var why := _clean(ev.get("text")) if ev.get("text") is String else ""
-		if why.is_empty():   # CDDA said why in a message, or the player said no to its question
+		if why.is_empty():   # an older bridge: CDDA said why in a message, or the player said no to its question
 			var kept: Array = e["messages"]
-			why = kept.back() if not kept.is_empty() else NOT_DONE
+			why = e["info"] if not (e["info"] as String).is_empty() \
+					else kept.back() if not kept.is_empty() else not_done(str(e["op"]))
 		return [e, why]
 	return []
 
@@ -452,7 +471,10 @@ func check_timeouts() -> void:
 	for uid: int in _pending:
 		var e: Dictionary = _pending[uid]
 		if e.has("tag"):
-			if asked:
+			if e.get("result_done", false):
+				if now - int(e["sent_ms"]) >= TIMEOUT_MS:
+					done.append([e, ""])   # done by CDDA; no newer snapshot came
+			elif asked:
 				e["sent_ms"] = now   # its clock starts again once the question is answered
 			elif now - int(e["sent_ms"]) >= TIMEOUT_MS and _queued() == 0:
 				done.append([e, NO_ANSWER])
@@ -529,14 +551,20 @@ func _send(op: String, item: ItemRef, target: Variant, spot: Vector2, method: St
 	elif op == "clear":
 		e["before"] = gun_faults(_snap, item)
 	var call_args := args
-	if op in TAGGED_OPS:
+	var by_field := "next_item_tag" in backend   # the live game: any op's next call carries the tag
+	if op in TAGGED_OPS or by_field:
 		_tag = TAG_BASE + (maxi(_tag - TAG_BASE, -1) + 1) % (MAX_TAG - TAG_BASE + 1)
 		e["tag"] = _tag
-		call_args = args + [_tag]
+		if op in TAGGED_OPS:
+			call_args = args + [_tag]
+		else:
+			backend.set("next_item_tag", _tag)
 	call_args = call_args + tail
 	# Recorded before the call: a backend that answers inside the call (MockItems) has it judged right there.
 	_pending[item.uid] = e
 	var ok: Variant = backend.callv(method, call_args)
+	if by_field:
+		backend.set("next_item_tag", 0)   # used up, or left when the call refused the op before sending it
 	if not (ok is bool and ok):
 		if is_same(_pending.get(item.uid), e):
 			_pending.erase(item.uid)
@@ -691,7 +719,12 @@ func _in_container(snap: Snapshot, item: ItemRef) -> Where:
 
 func _reason(e: Dictionary) -> String:
 	var info: String = e["info"]
-	return info if not info.is_empty() else DIDNT_WORK
+	return info if not info.is_empty() else not_done(str(e["op"]))
+
+
+## What wasn't done by `op` (NOT_DONE_BY_OP), for a refusal nothing from the game explains.
+static func not_done(op: String) -> String:
+	return NOT_DONE_BY_OP.get(op, NOT_DONE)
 
 
 func _ok_ref(r: ItemRef) -> bool:

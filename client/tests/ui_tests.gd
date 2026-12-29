@@ -2087,6 +2087,36 @@ func _test_wheel() -> void:
 			"wheel: want_wheel's `down` true: held; false or not a bool: a tap picks the default; a later request doesn't keep it (%s %s %s)"
 			% [down_tap, down_odd, answers])
 	answers.clear()
+	# want_wheel's `release` (click-to-use: the hand button held for an item's uses): letting go of that button picks,
+	# as E's release does; E's release no longer does; not an action: E's; the next request's only
+	InputActions.ensure(false)
+	ui.want_wheel(5000, true, func() -> bool: return true, &"hand_left")
+	_show(_req("menu", {"entries": sink, "selected": 1}))
+	w = ui.widget as RadialRequestWidget
+	var rel_action: StringName = w.release_action if w != null else &""
+	var rel_e_up := InputEventAction.new()
+	rel_e_up.action = &"use_held"
+	rel_e_up.pressed = false
+	if w != null:
+		w.handle_input(rel_e_up)
+	var e_ignored := answers.is_empty() and w != null and w.hold
+	var rel_lmb_up := InputEventMouseButton.new()
+	rel_lmb_up.button_index = MOUSE_BUTTON_LEFT
+	rel_lmb_up.pressed = false
+	if w != null:
+		w.handle_input(rel_lmb_up)
+	var rel_pick: Array = answers.duplicate()
+	ui.want_wheel(5000, true, func() -> bool: return true, &"no_such_action")
+	_show(_req("menu", {"entries": sink, "selected": 1}))
+	var odd_action: StringName = (ui.widget as RadialRequestWidget).release_action if ui.widget is RadialRequestWidget else &""
+	ui.cancel_wheel()
+	ui.want_wheel(5000, true, func() -> bool: return true, &"hand_left")
+	_show(_req("popup", {"text": "Something else."}))
+	_check.call(rel_action == &"hand_left" and e_ignored and rel_pick == [{"id": 7, "entry": 11}]
+			and odd_action == &"use_held" and ui.wheel_release == &"",
+			"wheel: want_wheel's `release` (a hand button): letting go of it picks, E's release doesn't; not an action: "
+			+ "E's; a later request doesn't keep it (%s %s %s %s)" % [rel_action, e_ignored, rel_pick, odd_action])
+	answers.clear()
 	# F2: a quick tap's answer is only for the menu E itself caused: another key, click or pad button before it
 	# comes cancels the wheel (that key's menu shows as a list, nothing picked unseen); E, releases, a modifier
 	# alone, the mouse wheel and motion don't

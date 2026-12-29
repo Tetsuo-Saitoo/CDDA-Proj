@@ -153,6 +153,7 @@ struct player_view {
     optional<gun_view> wielded_gun;          // JSON "wielded_gun", only when the wielded item is a gun
     optional<gun_view> offhand_gun;          // JSON "offhand_gun" (2026-12-01), only when the off-hand item (bridge_api.md "Held items") is a gun; no `fits`
     std::vector<held_light_view> held_lights;   // JSON "held_lights" (2026-12-07): light from what each hand holds, below; always present
+    std::string offhand_blocked;             // JSON "offhand_blocked" (2026-12-21): why the off hand can't hold anything now, by CDDA's rule as hold applies it ("Both your hands are on your <weapon>." for a two-handed wielded item, "Your left arm is broken."); "" when it can (it may still hold something). Plain text, control characters removed, at most 256 bytes (events.md "Refusal reasons"); always present
     std::vector<effect_view> effects;        // what CDDA's @ screen lists (effects with no display name left out); cap 64
     mood_view mood;                          // CDDA's morale screen (2026-11-12)
     optional<activity_view> activity;        // JSON "activity", only while an activity runs (2026-11-17)

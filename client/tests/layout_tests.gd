@@ -11,7 +11,7 @@ const SIZES: Array[Vector2] = [Vector2(1280, 720), Vector2(1024, 576), Vector2(8
 const HELP := ("RMB look  MMB look at (again: close)  LMB take, hold on a door and drag to open, hold on an item to carry "
 		+ "it (wheel: nearer / farther)  E take it  I inventory  W A S D or KP8 KP4 KP2 KP6 walk where you look  KP5 "
 		+ "wait  < > stairs  prompts: mouse or keys, Esc cancels  PgUp/PgDn cutaway  R roofs  V next view  Esc back / "
-		+ "menu  F1 keys, HUD")
+		+ "menu  F1 keys, HUD  F6 hide this")
 const BIG := Vector2(1600, 900)   # the project's window size
 
 var _check: Callable
@@ -22,6 +22,7 @@ func run(root: Node, check: Callable) -> void:
 	_root = root
 	_check = check
 	_test_key_help()
+	_test_key_help_key()
 	for s in SIZES:
 		await _test_key_menu(s)
 		await _test_hud_text(s)
@@ -168,15 +169,76 @@ func _test_key_help() -> void:
 	_check.call(was_on and not hs.key_help and not back.key_help and seen[0] == 1 and junk.key_help,
 			"layout: Key help is on by default; the F1 box turns it off and saves it; junk leaves it on")
 	var main_gd := preload("res://scripts/main.gd")
-	var off: PackedStringArray = main_gd.hud_texts(false, "s", "i", "", "", "", "h")
-	var on: PackedStringArray = main_gd.hud_texts(true, "s", "i", "HELP", "", "ACT", "h")
+	var off: PackedStringArray = main_gd.hud_texts(false, "s", "i", "", "", "", "h", "F6")
+	var on: PackedStringArray = main_gd.hud_texts(true, "s", "i", "HELP", "", "ACT", "h", "F6")
+	var unbound: PackedStringArray = main_gd.hud_texts(false, "s", "i", "", "", "", "h", "-")
 	var short_only := true
 	for x in off:
-		short_only = short_only and x.contains(main_gd.KEY_HELP_SHORT) and not x.contains("HELP ")
-	_check.call(short_only and off.size() == 2 and on.size() == 4 and on[0].contains("ACT") and not on[1].contains("ACT")
-			and on[1].contains("HELP") and main_gd.KEY_HELP_SHORT.contains("F1"),
-			"layout: with Key help off the HUD shows one short line that points to F1")
+		short_only = short_only and x.ends_with("   F6 key help") and not x.contains("HELP") \
+				and not x.contains(main_gd.KEY_HELP_SHORT)
+	var shrinks := off[0].count("\n") < on[1].count("\n") and off[1].count("\n") == 0
+	_check.call(short_only and shrinks and off.size() == 2 and on.size() == 4 and on[0].contains("ACT")
+			and not on[1].contains("ACT") and on[1].contains("HELP") and unbound[0].ends_with(main_gd.KEY_HELP_SHORT)
+			and main_gd.KEY_HELP_SHORT.contains("F1"),
+			"layout: with Key help off the HUD shows no key help, only the key that brings it back at the end of its "
+			+ "last line (%d lines, %d with it on); unbound: F1's way" % [off[0].count("\n") + 1, on[1].count("\n") + 1])
 	menu.free()
+
+
+## The key help key (key_help_toggle: F6 at first, no other action on it, a row in F1's key list) flips Key help in
+## play as F1's HUD switch does: saved at once, the switch follows, but no hud_changed (main's applies every option
+## again: a real-time turn would restart); pressed again, on again. What it
+## says in play: on / off with the key that brings it back, and a failed save. A key file from before the key
+## (version < 3) that already put F6 on another action keeps it there and the new key goes without; a newer file
+## that shares F6 on purpose keeps both.
+func _test_key_help_key() -> void:
+	InputActions.ensure(false)
+	var keys := InputActions.slots(&"key_help_toggle")
+	var alone := not keys.is_empty() and InputActions.users_of(keys[0], &"key_help_toggle").is_empty()
+	var path := TestDir.path("layout_key_help_key.cfg")
+	var hs := HudSettings.new()
+	var menu := KeyMenu.new()
+	menu.add_hud_settings(hs, path)
+	menu.refresh()   # (the key list's texts)
+	var listed: bool = menu._buttons.has(&"key_help_toggle") \
+			and ((menu._buttons[&"key_help_toggle"] as Array)[0] as Button).text == "F6"
+	var seen := [0]
+	menu.hud_changed.connect(func() -> void: seen[0] += 1)
+	var was := hs.key_help
+	var now_on := menu.toggle_key_help()
+	var back := HudSettings.new()
+	back.load_file(path)
+	var off_ok := was and not now_on and not hs.key_help and not back.key_help and not menu.key_help_check.button_pressed
+	now_on = menu.toggle_key_help()
+	var back2 := HudSettings.new()
+	back2.load_file(path)
+	var on_ok: bool = now_on and hs.key_help and back2.key_help and menu.key_help_check.button_pressed and seen[0] == 0
+	_check.call(alone and listed and off_ok and on_ok and InputActions.key_of(&"key_help_toggle") == "F6",
+			"layout: F6 (key_help_toggle, alone on its key, in the key list) flips Key help: off saved and the F1 switch "
+			+ "follows, again on (alone %s, listed %s, off %s, on %s, changes %d)" % [alone, listed, off_ok, on_ok, seen[0]])
+	menu.free()
+	var main_gd := preload("res://scripts/main.gd")
+	var notes := [main_gd.key_help_note(false, "F6", ""), main_gd.key_help_note(true, "F6", ""),
+			main_gd.key_help_note(false, "-", ""), main_gd.key_help_note(true, "F6", "Unauthorized")]
+	_check.call(notes[0] == "Key help off: F6 turns it on" and notes[1] == "Key help on"
+			and notes[2] == "Key help off: F1 turns it on" and notes[3] == "Key help on (not saved: Unauthorized)",
+			"layout: the key help key says on / off, the key that brings it back, and a failed save (%s)" % [notes])
+	var kpath := TestDir.path("layout_key_help_keys.json")
+	var got := []
+	for d: Dictionary in [{"version": 2, "actions": {"roofs_toggle": ["F6"]}}, {"version": 3, "actions": {"roofs_toggle": ["F6"]}},
+			{"version": 2, "actions": {"roofs_toggle": ["F7"]}}, {"actions": {"roofs_toggle": ["F6"]}}]:
+		var f := FileAccess.open(kpath, FileAccess.WRITE)
+		f.store_string(JSON.stringify(d))
+		f.close()
+		InputActions.reset_all()
+		var why := InputActions.load_bindings(kpath)
+		got.append([InputActions._texts(InputActions.slots(&"key_help_toggle")),
+				InputActions._texts(InputActions.slots(&"roofs_toggle")), why.is_empty()])
+	InputActions.reset_all()
+	_check.call(got == [[[], ["F6"], true], [["F6"], ["F6"], true], [["F6"], ["F7"], true], [[], ["F6"], true]]
+			and InputActions.key_of(&"key_help_toggle") == "F6",
+			"layout: an older key file with F6 on roofs keeps it there and the key help key goes without; a newer one "
+			+ "shares it; F6 free: the key help key has it (%s)" % [got])
 
 
 func _test_list_prompt(s: Vector2) -> void:

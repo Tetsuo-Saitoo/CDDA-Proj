@@ -362,7 +362,13 @@ func _hand_ui(g: Dictionary, side: String) -> InspectSlot:
 	var list: Array = g["rows"]
 	var head := "%s hand (%s)" % [side.capitalize(), hand]
 	v.add_child(_label(head if list.is_empty() else "%s   %s" % [head, _totals(g)], Color.WHITE))
-	if list.is_empty():
+	var blocked := offhand_blocked() if hand == "off" and list.is_empty() else ""
+	if blocked != "":   # a two-handed weapon in the main hand (CDDA's rule and words): this hand is taken
+		var b := _label("   " + blocked, DIM)
+		b.name = "Blocked"
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(b)
+	elif list.is_empty():
 		v.add_child(_label("   (empty)", DIM))   # in the hand's own slot: a drop on it goes to this hand
 	else:
 		var sc := ScrollContainer.new()
@@ -383,8 +389,12 @@ func _hand_ui(g: Dictionary, side: String) -> InspectSlot:
 		n.name = "Refused"
 		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.add_child(n)
-	var tip := hand_tip(hand)   # HandTip: what a click and a hold do; a blocked hand's reason first
-	gs.tooltip_text = "\n".join(([why] if why != "" else []) + ([tip] if tip != "" else []))
+	var tip := hand_tip(hand)   # the tooltip: why the hand is taken or refused first, then HandTip's line
+	var lines: Array[String] = []
+	for line: String in [blocked, why, tip]:
+		if line != "":
+			lines.append(line)
+	gs.tooltip_text = "\n".join(lines)
 	_group_slots[_gkey("hands", hand)] = gs
 	return gs
 

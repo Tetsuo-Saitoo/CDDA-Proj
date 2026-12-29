@@ -181,6 +181,13 @@ func _mouse(set_to := -1) -> int:
 
 ## CDDA counts item `uid` active: lit, switched on, an armed timer, a running cooker (the bridge leaves out food
 ## that only warms or cools, corpses that will rise and drying items). False from a bridge too old to say.
+## CDDA's reason the off hand can't hold anything now (Snapshot.player_offhand_blocked, cleaned), "" when it can.
+func offhand_blocked() -> String:
+	var w: WorldView = hands.world if hands != null else null
+	var s: String = w.snapshot.player_offhand_blocked if w != null and w.snapshot != null else ""
+	return InventoryModel.clean(s, MAX_STATUS)
+
+
 func is_active(uid: int) -> bool:
 	var w: WorldView = hands.world if hands != null else null
 	var s: Variant = w.snapshot.item_states.get(uid) if w != null and w.snapshot != null else null

@@ -135,8 +135,8 @@ func _view_key() -> Array:
 	var looks := {}
 	for uid: int in _rows_by_uid:
 		looks[uid] = [is_active(uid), tile_of(uid)]
-	return [bool(main_on_left.call()) if main_on_left.is_valid() else false, _plain(cols), looks, hand_tip("main"),
-			hand_tip("off")]
+	return [bool(main_on_left.call()) if main_on_left.is_valid() else false, _plain(cols), looks, offhand_blocked(),
+			hand_tip("main"), hand_tip("off")]
 
 
 ## `hand`'s tip from tip_of ("main" / "off"), cleaned for a tooltip (one line, HandTip.MAX_CHARS); "" none.

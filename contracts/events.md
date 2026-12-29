@@ -36,9 +36,9 @@ struct event {
 | `death` | the dead | | where | | | `mtype` (monsters) | | | the player sees it | `monster::die`, `Character::die` |
 | `anim` | busy character | | where | | | `activity` (e.g. ACT_WAIT) | | | the player sees them | `Character::assign_activity` |
 | `turn_end` | | | | | | | | | every turn | `do_turn` |
-| `item_result` | the item's handle (not a creature) | | | 1 done, 0 refused | | | the action's `tag` | why it was refused ("" when done, or when CDDA gave its reason itself as a message) | an item action that carried a `tag` has run (`queue_item_action`). Done: it took its time (an activity it started counts) or, for place and spot, it went through. Refused: the text is the refusal's message; place and spot refusals come only here, not as a `message` | `fp3d::run_item_action` |
-| `work_result` | the vehicle's uid (not a creature) | | | 1 the work was started, 0 refused | | | the action's `tag` | why it was refused ("" when started, or when the player said no to CDDA's question) | a vehicle-work action that carried a `tag` has run (`queue_vehicle_work`, `vehicle_work.md`). Started means CDDA's activity began, not that the work is finished | `fp3d::run_vehicle_work` |
-| `map_result` | | | the command's cell, in overmap terrains (not squares) | 1 done, 0 refused | | | the command's `tag` | why it was refused ("" when done) | a map command that carried a `tag` has run (`queue_overmap`, `overmap.md` "Notes") | `fp3d::run_map_command` |
+| `item_result` | the item's handle (not a creature) | | | 1 done, 0 refused | | | the action's `tag` | why it was refused: "" when done, never "" when refused (see "Refusal reasons" below) | an item action that carried a `tag` has run (`queue_item_action`), or was dropped from the queue before it ran ("Not done: ...", `bridge_api.md`). Done: it took its time (an activity it started counts) or, for place and spot, it went through. Refused: place and spot refusals come only here, not as a `message` | `fp3d::run_item_action` |
+| `work_result` | the vehicle's uid (not a creature) | | | 1 the work was started, 0 refused | | | the action's `tag` | why it wasn't started: "" when started, never "" otherwise (see "Refusal reasons" below) | a vehicle-work action that carried a `tag` has run (`queue_vehicle_work`, `vehicle_work.md`), or was dropped from the queue before it ran ("Not done: ..."). Started means CDDA's activity began, not that the work is finished | `fp3d::run_vehicle_work` |
+| `map_result` | | | the command's cell, in overmap terrains (not squares) | 1 done, 0 refused | | | the command's `tag` | why it was refused: "" when done, never "" when refused (see "Refusal reasons" below) | a map command that carried a `tag` has run (`queue_overmap`, `overmap.md` "Notes") | `fp3d::run_map_command` |
 | `misfire` | shooter | | shooter's square | | | `itype` gun | 1 misfire or malfunction, 2 the gun is jammed now | | the trigger was pulled and no round went off (CDDA's dirt or wet misfire, malfunction, or a jam it set); the player sees the shooter | `Character::fire_gun` when `handle_gun_damage` refuses (ranged.cpp) |
 | `lightning` | | | the player's square | | | | | | CDDA flashes lightning (a lightning storm, above ground; about once in 10 minutes of storm), whether or not the player is outside | the `lightning` effect in `npctalk.cpp` (`f_lightning`) |
 
@@ -47,6 +47,16 @@ lost, or a technique that kills at once: then its `death` follows).
 
 Queue cap 4096 (nothing draining, or too slowly): overflow drops the oldest `sound` / `anim` / `turn_end` first,
 then the oldest event of any kind; `drain_events` returns how many were dropped.
+
+## Refusal reasons
+
+(2026-12-21) The `text` of a refused `item_result`, `work_result` or `map_result` always says why, in this order:
+the bridge's own refusal (CDDA's reason where it has one, e.g. its wield check, or the message CDDA would print);
+else the last message CDDA printed for the player while the action ran (its own "You can't ..." when it refuses
+on its own; good, debug and combat messages don't count); else a short line of the bridge's for that action
+("Nothing was reloaded.", "You didn't eat, drink or use it.", "The work wasn't started.", ...). Plain text: colour
+tags removed, control characters removed (a line break or tab becomes a space), no spaces at either end, at most
+256 bytes, cut at a UTF-8 boundary. A done result's text is "".
 
 ## Not yet
 
