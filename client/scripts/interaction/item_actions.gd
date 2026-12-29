@@ -40,7 +40,7 @@ const NOT_DONE_BY_OP := {
 	"unload": "Nothing came out of it.", "reload": "Nothing was loaded.", "hold": "You couldn't hold that there.",
 	"throw": "You couldn't throw that.", "pour": "Nothing was poured.", "clear": "The jam wasn't cleared.",
 	"consume": "You didn't eat or drink it.", "mod_add": "The mod wasn't fitted.",
-	"mod_remove": "The mod didn't come off.",
+	"mod_remove": "The mod didn't come off.", "use": "It wasn't used.",
 }
 ## Ops sent with a `tag` and judged by the bridge's `item_result` for it (contracts/events.md): done, or refused
 ## with its text (or the last message since, or the op's NOT_DONE_BY_OP line). The snapshot can still finish one

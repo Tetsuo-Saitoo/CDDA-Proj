@@ -54,6 +54,9 @@ var wheel_hold := false
 ## InputMap action); not valid: E's action (`use_held`). Anything but true counts as let go.
 var wheel_down := Callable()
 var wheel_pressed := -1   # when E went down (want_wheel): letting go within TAP_MS is a tap
+## The InputMap action whose release picks on the wheel (want_wheel's `release`: a hand button's, click-to-use);
+## &"" E's (`use_held`). The next request's only.
+var wheel_release := &""
 var _panel: PanelContainer
 ## Holds the widget in the panel: a prompt taller than the window (character creation on a small one) scrolls
 ## (_fit_panel).
@@ -131,9 +134,13 @@ func show_request(req: Dictionary) -> bool:
 	var wheel := wheel_until >= 0 and Time.get_ticks_msec() <= wheel_until and RadialRequestWidget.fits(req)
 	wheel_until = -1
 	var down := wheel_down
+	var release := wheel_release
 	wheel_down = Callable()   # this request's only: never a later one's
+	wheel_release = &""
 	if wheel:
 		var r := RadialRequestWidget.new()
+		if release != &"" and InputMap.has_action(release):
+			r.release_action = release
 		# E already let go (a quick tap): its release won't come, so the wheel waits for a click
 		var v: Variant = down.call() if down.is_valid() else null
 		var held: bool = v is bool and v if down.is_valid() \
@@ -200,12 +207,14 @@ static func make_widget(kind: String, req: Dictionary) -> RequestWidget:
 
 
 ## The next request within `wait_ms` shows as a wheel if it can be one; `hold`: letting go of E picks. `down`: () -> bool,
-## whether the button that asked is still down (VR's trigger); not given: E's action.
-func want_wheel(wait_ms: int, hold: bool, down := Callable()) -> void:
+## whether the button that asked is still down (VR's trigger); not given: E's action. `release`: the InputMap action
+## whose release picks instead of E's (a hand button: click-to-use's menu of uses); &"" or not an action: E's.
+func want_wheel(wait_ms: int, hold: bool, down := Callable(), release := &"") -> void:
 	wheel_pressed = Time.get_ticks_msec()
 	wheel_until = wheel_pressed + clampi(wait_ms, 0, 10000)
 	wheel_hold = hold
 	wheel_down = down
+	wheel_release = release
 
 
 ## A wheel was asked for (want_wheel) and its time to come hasn't run out (Esc / Start cancels it: BackOut).
@@ -236,6 +245,7 @@ func note_input(event: InputEvent) -> void:
 func cancel_wheel() -> void:
 	wheel_until = -1
 	wheel_down = Callable()
+	wheel_release = &""
 
 
 func _process(_delta: float) -> void:
