@@ -76,7 +76,7 @@ var _window_focused := true   # false while the game window has lost focus: the 
 var _aim_hold := false   # HandButtons: a gun hand's press sent CDDA's fire, till the game is back idle after it
 var hover_on := false    # this frame, what is under the crosshair may be outlined (GrabController.update)
 var hand_use := HandUse.new()   # click-to-use: a hand button on a held item that isn't a weapon (_hand_use_*)
-var _tip_seen := {}   # "main" / "off" -> [uid, type] of the item its tip was last shown for (_hand_tips)
+var _tip_seen := {}   # "main" / "off" -> [uid, type, key help] its tip was last shown for (_hand_tips; F6 too)
 var hold_ring: HoldRing         # that button held: the ring filling up to its menu of uses
 var _aim_button := HandButtons.AIM_BUTTON   # that press's button: held aims, let go fires
 var _aim_press_ms := 0   # when it was pressed (held HOLD_AIM_MS: the aim steadies)
@@ -1678,7 +1678,7 @@ func _hand_tips() -> void:
 		return
 	for h: String in ["main", "off"]:
 		var it: Variant = hud_data.held.get(h)
-		var key: Array = [(it as ItemRef).uid, (it as ItemRef).type] if it is ItemRef else []
+		var key: Array = [(it as ItemRef).uid, (it as ItemRef).type, hud_settings.key_help] if it is ItemRef else []
 		if key == _tip_seen.get(h, []):
 			continue
 		_tip_seen[h] = key

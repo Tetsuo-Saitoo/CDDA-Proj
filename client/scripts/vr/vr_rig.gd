@@ -1546,6 +1546,10 @@ func gaze_throw(c: XRController3D) -> bool:
 	var asked: Variant = gaze_throw_request.call() if gaze_throw_request.is_valid() else false
 	if asked is bool and asked:
 		return true
+	var it: ItemRef = held["item"]
+	var def: IdTables.Def = world.tables.def_at("itype", it.type) if world.tables != null else null
+	if def != null and def.arm == IdTables.ARM_ARMS:
+		return false   # an unarmed explosive isn't thrown by a look: its trigger held arms it (use_held)
 	var sq: Variant = gaze_square()
 	if not sq is Vector3i:
 		return false
@@ -1690,6 +1694,10 @@ func use_held(c: XRController3D) -> bool:
 		return false
 	var def: IdTables.Def = world.tables.def_at("itype", it.type) if it != null else null
 	if def != null and it.carried and def.arm == IdTables.ARM_ARMS:   # an explosive: only a held trigger arms it
+		if VrDrive.driving_uid(world.snapshot) != 0:   # a driver's trigger is the throttle: never arm in the car
+			_feel(c)
+			say(i, "Not while you drive.")
+			return true
 		arm_holds[i].start(&"trigger_click", it, Time.get_ticks_msec(), true)
 		feel(c, 0.1, 0.05)
 		return true
@@ -1716,7 +1724,8 @@ func arm_tick(now: int) -> void:
 			continue
 		var it := h.item
 		var now_held := held_item(i)
-		if hands == null or ui_open() or now_held == null or now_held.uid != it.uid:
+		if hands == null or ui_open() or now_held == null or now_held.uid != it.uid \
+				or VrDrive.driving_uid(world.snapshot) != 0:   # driving started mid-hold: dropped
 			h.cancel()
 			continue
 		var r := h.tick(now, _trigger_down[i], hold_ms)

@@ -2233,6 +2233,56 @@ func _test_vr_click_use(root: Node, world: WorldView, tables: IdTables) -> void:
 	rig.release(rig.main_ctrl(), "trigger_click")
 	var armed_call: Array = b.calls[-1] if b.calls.size() == n0 + 1 else []
 	var armed: bool = armed_call.size() == 3 and armed_call[0] == 62.0
+	# Driving (lead-vr): a driver's trigger is the throttle, so a grenade in the hand never arms, also when driving
+	# starts mid-hold.
+	var snap := world.snapshot
+	var drove := [snap.player_driving, snap.player_vehicle]
+	var n1 := b.calls.size()
+	snap.player_driving = true
+	snap.player_vehicle = 7
+	var t2 := Time.get_ticks_msec()
+	rig.press(rig.main_ctrl(), "trigger_click")
+	rig.arm_tick(t2 + 600)
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var drive_note: Label3D = rig.notes[main_i]
+	var in_car := b.calls.size() == n1 and drive_note != null and drive_note.text == "Not while you drive." \
+			and not rig.arm_holds[main_i].waiting()
+	snap.player_driving = false
+	var t3 := Time.get_ticks_msec()
+	rig.press(rig.main_ctrl(), "trigger_click")
+	snap.player_driving = true
+	rig.arm_tick(t3 + 600)
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var mid_hold := b.calls.size() == n1 and not rig.arm_holds[main_i].waiting()
+	snap.player_driving = drove[0]
+	snap.player_vehicle = drove[1]
+	# Eye tracking: a look doesn't throw an unarmed grenade (its trigger held arms it); a flashlight is still thrown.
+	var gz: Vector3i = snap.player_pos + Vector3i(3, 0, 0)
+	rig.gaze_throw_square = func() -> Variant: return gz
+	var n2 := b.calls.size()
+	rig.press(rig.main_ctrl(), "trigger_click")
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var not_thrown := b.calls.size() == n2 and rig.arm_holds[main_i].waiting()
+	rig.arm_holds[main_i].cancel()
+	hs.hand(VrRig.HAND_IDS[main_i]).held = {"kind": "item", "item": ref.call(66, "flashlight")}
+	rig.press(rig.main_ctrl(), "trigger_click")
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var lamp_thrown: bool = b.calls.size() == n2 + 1 and b.calls[-1][0] == "throw" and b.calls[-1][1] == 66.0
+	rig.gaze_throw_square = Callable()
+	# A pointed stair wins over the held item's use (the main hand's trigger takes the stairs first).
+	var stair := Vector3i(228, 428, 0)
+	var ctrl := rig.main_ctrl()
+	ctrl.global_position = world.coords.ms_center_to_world(stair + Vector3i(-3, 0, 0)) + Vector3(0, 1.6, 0)
+	ctrl.look_at(world.coords.ms_center_to_world(stair) + Vector3(0, 1.2, 0))
+	rig.z = 0
+	rig.live_stairs = true
+	var stairs_used := []
+	rig.stair_used.connect(func(st: Dictionary) -> void: stairs_used.append(st))
+	hs.hand(VrRig.HAND_IDS[main_i]).held = {"kind": "item", "item": ref.call(67, "flashlight")}
+	var n3 := b.calls.size()
+	rig.press(ctrl, "trigger_click")
+	rig.release(ctrl, "trigger_click")
+	var stair_wins := stairs_used.size() == 1 and b.calls.size() == n3
 	hs.hand(VrRig.HAND_IDS[main_i]).held = {}
 	var lamp: ItemRef = ref.call(65, "flashlight")
 	hs.hand(VrRig.HAND_IDS[off_i]).held = {"kind": "item", "item": lamp}
@@ -2259,6 +2309,9 @@ func _test_vr_click_use(root: Node, world: WorldView, tables: IdTables) -> void:
 	_check.call(waits and tapped and armed,
 			"vr arm: a trigger press or tap on a grenade never arms it (the hand says to hold); held use_hold_ms it arms (%s %s %s)"
 			% [waits, tapped, armed_call])
+	_check.call(in_car and mid_hold and not_thrown and lamp_thrown and stair_wins,
+			"vr arm: never while driving (also mid-hold); a look doesn't throw an unarmed grenade, a flashlight it does; a pointed stair wins over a use (%s %s %s %s %s)"
+			% [in_car, mid_hold, not_thrown, lamp_thrown, stair_wins])
 
 
 ## Explosives and the hand tip (user, 2026-12-28): the id tables' arm and use_name (junk fails them); an explosive's
@@ -2618,6 +2671,10 @@ class UseBackend extends RefCounted:
 
 	func queued_actions() -> int:
 		return queued
+
+	func throw_item(uid: float, _type: float, _pos: Vector3i) -> bool:
+		calls.append(["throw", uid])
+		return true
 
 
 ## A LiveSession with no game running (its sim gone).
