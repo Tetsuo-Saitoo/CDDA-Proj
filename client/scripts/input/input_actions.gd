@@ -11,11 +11,14 @@ const DEADZONE := 0.3
 const FILE := "user://keys.json"
 const MAX_FILE_BYTES := 65536
 const MAX_SLOTS := 4          # keys per action kept from the file
-## The key file's version; older files are read with MOVED applied.
-const FILE_VERSION := 2
+## The key file's version; older files are read with MOVED and ADDED applied.
+const FILE_VERSION := 3
 ## Keys that left an action in an update: dropped from that action when an older key file is loaded, so a key
 ## saved there before doesn't now do two things (version 2: left click went from look_at to click).
 const MOVED := {&"look_at": ["mouse:1"]}
+## Actions added in an update -> the file version they came with. A key file older than that, which already puts
+## one of their default keys on another action, keeps that key there: the new action goes without it (F1 binds it).
+const ADDED := {&"key_help_toggle": 3}
 const MENU_KEY := KEY_F1      # opens the key menu; fixed so it can't be lost
 const MENU_PAD := JOY_BUTTON_START   # a pad's Esc (BackOut): backs out, then opens the key menu; can't be bound
 
@@ -59,6 +62,8 @@ const ACTIONS := [
 	[&"cutaway_up", "View", "show a level more", ["PageUp"]],
 	[&"cutaway_down", "View", "show a level less", ["PageDown"]],
 	[&"roofs_toggle", "View", "roofs on / off", ["Y"]],
+	# not F4: Alt+F4 closes the window, and Alt is held to lean
+	[&"key_help_toggle", "View", "key help along the top on / off (F1 > Options > HUD > Key help)", ["F6"]],
 	[&"frame_player", "View", "back to the player", ["Home"]],
 	[&"map", "View", "the map: the land you have seen (again or Esc: close)", ["M"]],
 	[&"reload", "View", "reload the snapshot (mock)", ["F9"]],
@@ -465,7 +470,8 @@ static func load_bindings(path := FILE) -> PackedStringArray:
 		return bad
 	var acts: Dictionary = d["actions"]
 	var v: Variant = (d as Dictionary).get("version", 1)
-	var old: bool = not (v is float or v is int) or v < FILE_VERSION
+	var ver: float = v if (v is float or v is int) and not is_nan(v) else 1.0
+	var old := ver < 2
 	for key: Variant in acts:
 		var a := StringName(str(key))
 		if not key is String or info(a).is_empty():
@@ -492,6 +498,11 @@ static func load_bindings(path := FILE) -> PackedStringArray:
 		if bad.size() > 20:
 			bad.append("too many problems, stopped")
 			break
+	for a: StringName in ADDED:
+		if ver < ADDED[a] and not acts.has(String(a)) and InputMap.has_action(a):
+			for e in InputMap.action_get_events(a):
+				if not users_of(e, a).is_empty():
+					InputMap.action_erase_event(a, e)   # the older file put that key on something else
 	return bad
 
 

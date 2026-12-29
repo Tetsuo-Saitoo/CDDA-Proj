@@ -13,6 +13,7 @@ var hurt_check: CheckBox
 var ride_check: CheckBox   # HUD row: the driving HUD on a vehicle
 var ride_fp_check: CheckBox   # HUD row: the driving HUD in first person at the controls too
 var key_help_check: CheckBox   # HUD row: the key help along the top, or one short line
+var key_help_error := ""   # why the last Key help change wasn't saved ("" = saved); main says it in play
 var flash_check: CheckBox
 ## G1: the message feed's filter, one box per HudSettings.FEED_GROUPS group (checked = shown).
 var feed_checks := {}
@@ -142,7 +143,8 @@ func _hud_rows(settings: HudSettings) -> void:
 	compass_slider = _slider("HUD", "Compass opacity", Vector2(HudSettings.MIN_COMPASS_OPACITY, 1.0), 0.05,
 			settings.compass_opacity, _compass_value, "0 hides the compass.", 0.0, _on_compass_opacity)
 	key_help_check = _switch("HUD", "Key help", settings.key_help, _on_key_help,
-			"The keys along the top of the screen. Off: one short line (the Keys page lists them all).")
+			"The keys along the top of the screen; its key (F6 at first) flips it in play. Off: only that key, at the "
+			+ "end of the top lines (the Keys page lists them all).")
 	mood_check = _switch("HUD", "Mood tint", settings.mood_cues, _on_mood_cues,
 			"Tints the edges of the view when your character's mood is low or high.")
 	hurt_check = _switch("HUD", "Hurt tint", settings.hurt_cues, _on_hurt_cues,
@@ -314,12 +316,27 @@ func _on_ride_hud_fp(on: bool) -> void:
 	hud_changed.emit()
 
 
+## The key help along the top on or off in play (main: the key_help_toggle key): saved at once and the HUD row's
+## switch shows it, but no hud_changed: main reads key_help each frame, and its hud_changed applies every option again
+## (that restarts a real-time turn, hides a shown cursor). Returns the new value.
+func toggle_key_help() -> bool:
+	var on := not hud.key_help
+	key_help_check.set_pressed_no_signal(on)
+	_save_key_help(on)
+	return on
+
+
 func _on_key_help(on: bool) -> void:
+	_save_key_help(on)
+	hud_changed.emit()
+
+
+func _save_key_help(on: bool) -> void:
 	hud.key_help = on
 	var err := hud.save_file(hud_path)
+	key_help_error = error_string(err) if err != OK else ""
 	if err != OK:
-		_status.text = "Key help setting not saved: %s" % error_string(err)
-	hud_changed.emit()
+		_status.text = "Key help setting not saved: %s" % key_help_error
 
 
 func _on_weather_flash(on: bool) -> void:
