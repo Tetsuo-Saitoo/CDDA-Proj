@@ -240,6 +240,11 @@ var eye_on := Callable()
 ## Throw where you look (lead-combat's AimController, main.gd): () -> Variant, the square the tracked eyes look at
 ## (Vector3i) or null (no eyes: always null) ...
 var gaze_throw_square := Callable()
+## Explosives (user, 2026-12-28): how long the trigger must stay down to arm one (main: HudSettings.use_hold_ms);
+## unset: HudSettings.USE_HOLD_DEFAULT. Each hand's waiting hold (arm_tick); which triggers are down.
+var use_hold_ms := Callable()
+var arm_holds: Array[HandUse] = [HandUse.new(), HandUse.new()]
+var _trigger_down: Array[bool] = [false, false]
 ## ... and () -> bool: a CDDA throw request showed and was answered at that square.
 var gaze_throw_request := Callable()
 var gaze := VrGaze.new()
@@ -523,6 +528,7 @@ func _process(delta: float) -> void:
 		inp["turn"] = wand_turn(inp["turn"], tc.get_is_active() and tc.is_button_pressed(&"primary_click"),
 				settings["turn"] == "smooth")
 	update_panel(delta)
+	arm_tick(Time.get_ticks_msec())
 	ride_along()
 	step(delta, inp)
 	follow_ground(delta)
@@ -1409,6 +1415,8 @@ func let_go(c: XRController3D, throw_ok := true) -> String:
 
 
 func release(c: XRController3D, n: String) -> void:
+	if n == "trigger_click":
+		_trigger_down[0 if c == left else 1] = false
 	if n == "primary_click" and c == right and zoom.held:
 		zoom.held = false
 		zoom.stop()
@@ -1678,8 +1686,14 @@ func refused_here(reason: String) -> void:
 func use_held(c: XRController3D) -> bool:
 	var i := 0 if c == left else 1
 	var it := held_item(i)
-	if hands == null or world.tables == null or ui_open() or pull.hand >= 0 \
-			or not HandUse.vr_uses(world.tables.def_at("itype", it.type) if it != null else null, it):
+	if hands == null or world.tables == null or ui_open() or pull.hand >= 0:
+		return false
+	var def: IdTables.Def = world.tables.def_at("itype", it.type) if it != null else null
+	if def != null and it.carried and def.arm == IdTables.ARM_ARMS:   # an explosive: only a held trigger arms it
+		arm_holds[i].start(&"trigger_click", it, Time.get_ticks_msec(), true)
+		feel(c, 0.1, 0.05)
+		return true
+	if not HandUse.vr_uses(def, it):
 		return false
 	if hands.actions.use(it):
 		feel(c, 0.3, 0.05)
@@ -1687,6 +1701,33 @@ func use_held(c: XRController3D) -> bool:
 		_feel(c)
 		say(i, HandUse.not_sent(hands.actions, hands.actions.backend, it, true, "use_item"))   # exactly why
 	return true
+
+
+## Explosives, each frame: a hand's trigger held use_hold_ms on the unarmed explosive it pressed on arms it (CDDA's
+## use: the pin pulled, the fuse lit); let go early, only "Hold the trigger to arm it." by the hand. The item gone
+## from that hand drops the hold. A press that missed (stairs, a pull) never arms: it has to stay down.
+func arm_tick(now: int) -> void:
+	var hold: Variant = use_hold_ms.call() if use_hold_ms.is_valid() else HudSettings.USE_HOLD_DEFAULT
+	var hold_ms: int = clampi(hold, HudSettings.USE_HOLD_MS.x, HudSettings.USE_HOLD_MS.y) if hold is int \
+			else HudSettings.USE_HOLD_DEFAULT
+	for i in 2:
+		var h := arm_holds[i]
+		if not h.waiting():
+			continue
+		var it := h.item
+		var now_held := held_item(i)
+		if hands == null or ui_open() or now_held == null or now_held.uid != it.uid:
+			h.cancel()
+			continue
+		var r := h.tick(now, _trigger_down[i], hold_ms)
+		if r == "click":
+			say(i, "Hold the trigger to arm it.")
+		elif r == "menu":
+			if hands.actions.use(it):
+				feel(_ctrl(i), 0.6, 0.15)
+			else:
+				_feel(_ctrl(i))
+				say(i, HandUse.not_sent(hands.actions, hands.actions.backend, it, true, "use_item"))
 
 
 ## Click-to-use: CDDA refused the use of `it` with `why` (main.gd): a buzz and the reason by the hand holding it, else
@@ -2564,6 +2605,8 @@ static func _segment(a: Vector3, b: Vector3, r: float) -> Transform3D:
 func press(c: XRController3D, n: String, pad := Vector2.INF) -> void:
 	if n == "grip_click":
 		_grip_down[0 if c == left else 1] = true
+	if n == "trigger_click":
+		_trigger_down[0 if c == left else 1] = true
 	if c == left and n == "menu_button":
 		toggle_menu()
 		return

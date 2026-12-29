@@ -142,6 +142,8 @@ func _run() -> void:
 		await _explosion_live()
 	if all and _live.state == "running":
 		await _pain_live()
+	if _live.state == "running":
+		await _hand_arm_live()   # last: the thrown grenade goes off a few turns later
 	if _live.state != "running":
 		_check(false, "the game kept running (%s %s)" % [_live.state, _live.error])
 	await _stop()
@@ -1085,6 +1087,64 @@ func _hand_use_live() -> void:
 			and not _main.hold_ring.visible,
 			"hands: a mirror's button held %d ms: the ring fills (%s), then CDDA's menu of its uses (%s after %d ms: %s), Esc backs out (%s)"
 			% [hold, ring_mid, asked, took, title, back])
+
+
+## Explosives (user, 2026-12-28): a grenade in the main hand. Its tip is "Hold to arm"; a click arms nothing (still
+## a grenade, no op sent, the hint by the crosshair); the button held past use_hold_ms arms it (CDDA's "Pull pin":
+## the wielded type is grenade_act) and its tip turns to "Click: throw"; a click then throws it at the square the
+## crosshair looks at, 4 ahead (a throw op; the hand empty after), or CDDA says why.
+func _hand_arm_live() -> void:
+	var g := _cp.tables.index_of("itype", "grenade")
+	var g_act := _cp.tables.index_of("itype", "grenade_act")
+	var def: IdTables.Def = _main.world.tables.def_at("itype", g) if g >= 0 else null
+	if g < 0 or g_act < 0 or def == null or def.arm != IdTables.ARM_ARMS:
+		_check(false, "explosives: the tables mark a grenade as one that arms (%d %d %s)" % [g, g_act, def.arm if def else -1])
+		return
+	var me0: Vector3i = _main.world.snapshot.player_pos
+	_check(await _op_id(_live.range_spawn_item(g, 1, me0), "Spawn grenade") == "", "a grenade at the feet")
+	if not await _wield("grenade", "grenade"):
+		return
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var wielded := func() -> int: return _main.world.snapshot.player_wielded if _main.world.snapshot != null else -1
+	var it: ItemRef = _main.hud_data.held.get("main")
+	var tip0: String = _main.hand_tip("main")
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	await create_timer(0.6).timeout
+	var flash: String = _main.grab._flash
+	var clicked: bool = wielded.call() == g and it != null and _main.item_actions.pending(it.uid) == "" \
+			and flash.begins_with(HandTip.ARM)
+	var hold: int = _main.hud_settings.use_hold_ms
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	await create_timer(hold * 0.6 / 1000.0).timeout
+	var ring_mid: bool = _main.hold_ring.visible and _main.hold_ring.progress > 0.0
+	await create_timer(hold * 0.9 / 1000.0).timeout
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	var armed: bool = await _until(func() -> bool: return wielded.call() == g_act, OP_TIMEOUT_MS, false)
+	await process_frame
+	var tip1: String = _main.hands_panel.tip_text("main")
+	_check(tip0 == HandTip.ARM and clicked and ring_mid and armed and tip1 == HandTip.THROW,
+			"hands: a grenade's click doesn't arm it (%s, \"%s\"); held %d ms the ring fills (%s) and it arms (%s); tips \"%s\" then \"%s\""
+			% [clicked, flash, hold, ring_mid, armed, tip0, tip1])
+	if not armed:
+		return
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	await _face(_ahead(4, 0), 0.0)
+	var why := [""]
+	var on_refused := func(_i: ItemRef, op: String, reason: String) -> void:
+		if op == "throw":
+			why[0] = reason
+	_main.item_actions.refused.connect(on_refused)
+	var live_it: Variant = _main.hud_data.held.get("main")
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	var sent: String = _main.item_actions.pending((live_it as ItemRef).uid) if live_it is ItemRef else ""
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	var gone := func() -> bool: return wielded.call() != g_act
+	var went: bool = await _until(func() -> bool: return gone.call() or why[0] != "", OP_TIMEOUT_MS, false)
+	_main.item_actions.refused.disconnect(on_refused)
+	_check((sent == "throw" or gone.call()) and went,
+			"hands: the armed grenade's click throws it at the crosshair (op %s; %s [%s])"
+			% [sent, "thrown" if gone.call() else "still held", why[0]])
 
 
 ## The mouse button `idx` pressed or let go at the screen centre the way a real mouse's goes: through Input (the

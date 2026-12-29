@@ -50,14 +50,18 @@ static func gun_button(left_hand_main: bool) -> StringName:
 	return LEFT if left_hand_main else RIGHT
 
 
-## What a hand holding an item of `def` (null: nothing) does with a click: "empty", "gun", "item" (not a weapon, with
-## a main use: click-to-use), "use" or "strike". A weapon (IdTables.Def.weapon, or CDDA's category WEAPONS: a
-## grenade) keeps its click.
+## What a hand holding an item of `def` (null: nothing) does with a click: "empty", "gun", "arm" / "throw" (an
+## explosive, by IdTables.Def.arm: a hold arms it, armed a click throws it), "item" (not a weapon, with a main use:
+## click-to-use), "use" or "strike". A weapon (IdTables.Def.weapon, or CDDA's category WEAPONS) keeps its click.
 static func kind_of(def: IdTables.Def) -> String:
 	if def == null:
 		return "empty"
 	if def.gun != "":
 		return "gun"
+	if def.arm == IdTables.ARM_ARMS:
+		return "arm"     # an explosive: a hold arms it (HandUse.on_press)
+	if def.arm == IdTables.ARM_LIVE:
+		return "throw"   # armed: a click throws it
 	if def.weapon == 0 and def.category != WEAPONS and def.main_use != IdTables.MAIN_USE_NONE:
 		return "item"
 	if def.category in USE_CATEGORIES:
@@ -65,13 +69,13 @@ static func kind_of(def: IdTables.Def) -> String:
 	return "strike"
 
 
-## A press of `button`: "aim", "item" (click-to-use), "use", "strike", "grab" (else stairs) or "stairs" (only stairs,
+## A press of `button`: "aim", "item" (click-to-use, an explosive's arm or throw: HandUse.on_press), "use", "strike", "grab" (else stairs) or "stairs" (only stairs,
 ## if any). `kind`: what that hand holds (kind_of); `gun_wielded`: a gun in the main hand; `creature`: an aimed
 ## strike would reach a creature under the crosshair (click_strike not "").
 static func plan(button: StringName, kind: String, gun_wielded: bool, creature: bool, gun_hand := AIM_BUTTON) -> String:
 	if button == gun_hand and gun_wielded:
 		return "aim"
-	if kind == "item":
+	if kind in ["item", "arm", "throw"]:
 		return "item"
 	if creature:
 		return "strike"

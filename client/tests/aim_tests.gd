@@ -124,6 +124,7 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	_test_use_hold(root)
 	_test_click_use()
 	_test_vr_click_use(root, world, tables)
+	_test_hand_tip(root, world)
 	aim.crosshair.free()
 	for n: Node in [cam, aim, ui, world]:
 		n.free()
@@ -2180,17 +2181,18 @@ func _test_click_use() -> void:
 ## mock tables don't send the new fields: they are set on those three Defs for this test and put back.
 func _test_vr_click_use(root: Node, world: WorldView, tables: IdTables) -> void:
 	var saved := {}
-	var fields := {"flashlight": [0, 3, 1, 0], "grenade": [0, 3, 1, 0], "bandages": [0, 3, 1, 5]}
+	var fields := {"flashlight": [0, 3, 1, 0, 0], "grenade": [0, 3, 1, 0, 1], "bandages": [0, 3, 1, 5, 0]}
 	for id: String in fields:
 		var d: IdTables.Def = tables.def_named("itype", id)
 		if d == null:
 			_check.call(false, "vr click use: the mock tables have %s" % id)
 			return
-		saved[id] = [d.weapon, d.main_use, d.uses, d.heal]
+		saved[id] = [d.weapon, d.main_use, d.uses, d.heal, d.arm]
 		d.weapon = fields[id][0]
 		d.main_use = fields[id][1]
 		d.uses = fields[id][2]
 		d.heal = fields[id][3]
+		d.arm = fields[id][4]
 	var acts := ItemActions.new()
 	root.add_child(acts)
 	var b := UseBackend.new()
@@ -2211,6 +2213,26 @@ func _test_vr_click_use(root: Node, world: WorldView, tables: IdTables) -> void:
 		rig.press(rig.main_ctrl(), "trigger_click")
 		sent.append(b.calls.size() - n)
 	var lamp_call: Array = b.calls[0] if not b.calls.is_empty() else []
+	# The grenade (arms): a trigger that only taps never arms it, by the hand a note says so; held use_hold_ms it arms.
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var n0 := b.calls.size()
+	var grenade: ItemRef = ref.call(62, "grenade")
+	hs.hand(VrRig.HAND_IDS[main_i]).held = {"kind": "item", "item": grenade}
+	rig.use_hold_ms = func() -> int: return 500
+	var t0 := Time.get_ticks_msec()
+	rig.press(rig.main_ctrl(), "trigger_click")
+	rig.arm_tick(t0 + 100)
+	var waits := b.calls.size() == n0 and rig.arm_holds[main_i].waiting()
+	rig.release(rig.main_ctrl(), "trigger_click")
+	rig.arm_tick(t0 + 200)
+	var tap_note: Label3D = rig.notes[main_i]
+	var tapped := b.calls.size() == n0 and tap_note != null and tap_note.text == "Hold the trigger to arm it."
+	var t1 := Time.get_ticks_msec()
+	rig.press(rig.main_ctrl(), "trigger_click")
+	rig.arm_tick(t1 + 600)
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var armed_call: Array = b.calls[-1] if b.calls.size() == n0 + 1 else []
+	var armed: bool = armed_call.size() == 3 and armed_call[0] == 62.0
 	hs.hand(VrRig.HAND_IDS[main_i]).held = {}
 	var lamp: ItemRef = ref.call(65, "flashlight")
 	hs.hand(VrRig.HAND_IDS[off_i]).held = {"kind": "item", "item": lamp}
@@ -2227,12 +2249,132 @@ func _test_vr_click_use(root: Node, world: WorldView, tables: IdTables) -> void:
 		d.main_use = saved[id][1]
 		d.uses = saved[id][2]
 		d.heal = saved[id][3]
+		d.arm = saved[id][4]
 	rig.free()
 	hs.free()
 	acts.free()
 	_check.call(sent == [1, 0, 0] and lamp_call.size() == 3 and lamp_call[0] == 61.0 and by_off,
 			"vr click use: the trigger uses a held flashlight (CDDA's use_item); a grenade or bandages send nothing; a refusal shows by the hand holding it (%s %s %s)"
 			% [sent, lamp_call, by_off])
+	_check.call(waits and tapped and armed,
+			"vr arm: a trigger press or tap on a grenade never arms it (the hand says to hold); held use_hold_ms it arms (%s %s %s)"
+			% [waits, tapped, armed_call])
+
+
+## Explosives and the hand tip (user, 2026-12-28): the id tables' arm and use_name (junk fails them); an explosive's
+## press waits for a hold (a click never arms it), an armed one throws; the tip says what the click and hold do in
+## CDDA's words (food, a light, an unarmed and an armed explosive; a weapon none; key help off: only explosives);
+## HandsPanel shows it under the hand's row for 3 s, fades, collapses; the Tab strip's hand slot carries it.
+func _test_hand_tip(root: Node, world: WorldView) -> void:
+	var rows := [{"id": ""}, {"id": "apple_t", "category": "food", "main_use": 1, "use_name": "eat"},
+			{"id": "pill_t", "category": "drugs", "main_use": 1, "uses": 2, "use_name": "take"},
+			{"id": "lamp_t", "category": "tools", "main_use": 3, "uses": 1, "use_name": "Turn on"},
+			{"id": "pin_t", "category": "weapons", "main_use": 3, "uses": 1, "arm": 1, "use_name": "Pull pin"},
+			{"id": "live_t", "category": "weapons", "main_use": 3, "uses": 1, "arm": 2, "use_name": "Pull pin"},
+			{"id": "knife_t", "category": "weapons", "weapon": 1, "main_use": 3, "uses": 1, "use_name": "Cut up"},
+			{"id": "bottle_t", "category": "container"}, {"id": "water_t", "category": "food", "main_use": 1, "use_name": "drink"},
+			{"id": "odd_t", "category": "tools", "main_use": 3, "uses": 2, "use_name": "<color_red>ZAP</color>\u0007"}]
+	var base := {"generation": 3, "ter": [{"id": "t_null"}], "furn": [{"id": "f_null"}], "trap": [], "field": [], "itype": rows}
+	var t := IdTables.from_data(base)
+	var d := func(id: String) -> IdTables.Def: return t.def_named("itype", id) if t.is_valid() else null
+	var parsed: bool = t.is_valid() and d.call("pin_t").arm == IdTables.ARM_ARMS and d.call("live_t").arm == IdTables.ARM_LIVE \
+			and d.call("lamp_t").arm == IdTables.ARM_NONE and d.call("lamp_t").use_name == "Turn on"
+	var junk_ok := []
+	for bad: Dictionary in [{"arm": 3}, {"arm": -1}, {"arm": 1.5}, {"arm": "1"}, {"use_name": "x".repeat(25)},
+			{"use_name": 5}, {"use_name": ["eat"]}]:
+		var r: Dictionary = {"id": "bad_t", "category": "tools"}
+		r.merge(bad)
+		var b2 := base.duplicate(true)
+		(b2["itype"] as Array).append(r)
+		junk_ok.append(IdTables.from_data(b2).is_valid())
+	_check.call(parsed and junk_ok == [false, false, false, false, false, false, false],
+			"explosives: the id tables read arm and use_name; a bad one fails them (%s)" % [junk_ok])
+	var kinds := []
+	for id: String in ["pin_t", "live_t"]:
+		kinds.append(HandButtons.kind_of(d.call(id)))
+		kinds.append(HandButtons.plan(HandButtons.LEFT, kinds[-1], false, true))   # a creature in reach too
+	var hu := HandUse.new()
+	var it := ItemRef.on_player(70, 1, 0, -1, Snapshot.CARRIED_WIELDED, Vector3i.ZERO)
+	var presses := [HandUse.on_press(1, IdTables.ARM_ARMS), HandUse.on_press(1, IdTables.ARM_LIVE), HandUse.on_press(2)]
+	hu.start(HandButtons.LEFT, it, 1000, true)
+	var tap := [hu.arming, hu.tick(1100, false, 450)]   # let go early: main shows "Hold to arm", sends nothing
+	hu.start(HandButtons.LEFT, it, 2000, true)
+	var held := [hu.tick(2300, true, 450), hu.arming, hu.tick(2450, true, 450)]   # held: arms
+	hu.start(HandButtons.LEFT, it, 3000)
+	var plain := hu.arming
+	_check.call(kinds == ["arm", "item", "throw", "item"] and presses == ["arm", "throw", "wait"]
+			and tap == [true, "click"] and held == ["", true, "menu"] and not plain,
+			"explosives: a press on one waits for the hold (a click never arms), an armed one throws, before a strike (%s %s %s %s)"
+			% [kinds, presses, tap, held])
+	var tips := []
+	for id: String in ["apple_t", "pill_t", "lamp_t", "pin_t", "live_t", "knife_t", "odd_t", "bottle_t"]:
+		tips.append(HandTip.text(d.call(id), d.call(id) if id in ["apple_t", "pill_t"] else null, true))
+	tips.append(HandTip.text(d.call("bottle_t"), d.call("water_t"), true))
+	tips.append(HandTip.text(null, null, true))
+	var quiet := []
+	for id: String in ["apple_t", "lamp_t", "pin_t", "live_t"]:
+		quiet.append(HandTip.text(d.call(id), d.call(id) if id == "apple_t" else null, false))
+	_check.call(tips == ["Click: eat", "Click: take · Hold: other uses", "Click: turn on", "Hold to arm", "Click: throw", "",
+			"Click: zap · Hold: other uses", "", "Click: drink", ""] and quiet == ["", "", "Hold to arm", "Click: throw"],
+			"hand tip: what a click and a hold do, CDDA's words: food, a light, an unarmed and an armed explosive; none for a weapon; key help off: explosives only (%s %s)"
+			% [tips, quiet])
+	# The tip and the click agree: a tip shows exactly when the click is click-to-use (HandButtons.plan "item").
+	var agree := true
+	for id: String in ["apple_t", "pill_t", "lamp_t", "pin_t", "live_t", "knife_t", "odd_t", "bottle_t"]:
+		var k := HandButtons.kind_of(d.call(id))
+		agree = agree and (HandButtons.plan(HandButtons.LEFT, k, false, false) == "item") == (HandTip.text(d.call(id), null, true) != "")
+	_check.call(agree, "hand tip: shown exactly for what a click uses (the same data as the click)")
+	# HandsPanel: under the hand's row for TIP_MS, fading TIP_FADE_MS, then gone; restarted by a new one; "" hides it.
+	var hp := HandsPanel.new()
+	var clock := [10000]
+	hp.clock = func() -> int: return clock[0]
+	hp.show_tip("main", "Click: turn on")
+	var shown := [hp.tip_text("main"), hp.tip_text("off")]
+	var lbl: Label = hp._tip_label("main")
+	hp.tick_tips(12999)
+	var whole := is_equal_approx(lbl.modulate.a, 1.0) and hp.tip_text("main") != ""
+	hp.tick_tips(13250)
+	var fading := lbl.modulate.a > 0.4 and lbl.modulate.a < 0.6 and hp.tip_text("main") != ""
+	hp.tick_tips(13500)
+	var gone := hp.tip_text("main") == "" and not lbl.visible
+	clock[0] = 20000
+	hp.show_tip("off", "Hold to arm")
+	clock[0] = 22000
+	hp.show_tip("off", "Click: throw")
+	hp.tick_tips(24500)
+	var restarted := hp.tip_text("off") == "Click: throw"
+	hp.show_tip("off", "")
+	var hidden := hp.tip_text("off") == ""
+	hp.show_tip("main", "x".repeat(100) + "\nmore")
+	var capped := hp.tip_text("main").length() <= HandsPanel.TIP_CHARS and not hp.tip_text("main").contains("\n")
+	var right_row := hp._tip_label("main").name == "Tip1"
+	hp.left_handed = true
+	var left_row := hp._tip_label("main").name == "Tip0"
+	hp.free()
+	_check.call(shown == ["Click: turn on", ""] and whole and fading and gone and restarted and hidden and capped
+			and right_row and left_row,
+			"hand tip: HandsPanel shows it under the hand's row 3 s, fades, collapses; a new one restarts, \"\" hides; capped (%s)"
+			% [shown])
+	# The Tab strip's hand slot: its tooltip is the tip, a blocked hand's reason first.
+	var acts := ItemActions.new()
+	root.add_child(acts)
+	var hs := Hands.new(world, acts)
+	root.add_child(hs)
+	var view := InspectView.new(hs, acts)
+	view.tip_of = func(h: String) -> String: return "Click: eat" if h == "main" else "Hold to arm"
+	view._hand_why["off"] = "Your rifle needs both hands."
+	var main_slot: Control = view._hand_ui({"key": "main", "rows": []}, "right")
+	var off_slot: Control = view._hand_ui({"key": "off", "rows": []}, "left")
+	var key: Array = view._view_key()
+	var strip := [main_slot.tooltip_text, off_slot.tooltip_text, key.slice(-2)]
+	main_slot.free()
+	off_slot.free()
+	view.free()
+	hs.free()
+	acts.free()
+	_check.call(strip == ["Click: eat", "Your rifle needs both hands.\nHold to arm", ["Click: eat", "Hold to arm"]],
+			"hand tip: the Tab strip's hand slot shows it as its tooltip, a blocked hand's reason first; the strip redraws on a change (%s)"
+			% [strip])
 
 
 func _test_use_hold(root: Node) -> void:

@@ -51,6 +51,11 @@ const MAIN_USE_CONSUME := 1   # CDDA eats, drinks or takes it
 const MAIN_USE_READ := 2      # a book
 const MAIN_USE_USE := 3       # one of its use actions
 const MAX_USES := 32          # `uses` is capped here
+## itype, explosives (user, 2026-12-28): its arming state (Def.arm), from CDDA's data in the fork.
+const ARM_NONE := 0
+const ARM_ARMS := 1           # a hold arms it (pulls the pin, lights the fuse)
+const ARM_LIVE := 2           # armed: a click throws it
+const MAX_USE_NAME := 24      # Def.use_name's length
 ## An itype's `phase` as CDDA has it for the type (not the item's state now: frozen water is "liquid").
 const PHASES := ["solid", "liquid", "gas", "plasma"]
 
@@ -94,6 +99,10 @@ class Def:
 	var weapon := 0
 	var main_use := 0
 	var uses := 0
+	## itype, click-to-use: its arming state (ARM_*), and what a click does in CDDA's words ("eat", "drink", "read",
+	## "Turn on", "Pull pin"; "" when not sent or CDDA would show its menu). Fork text: clean it before showing it.
+	var arm := 0
+	var use_name := ""
 	## itype: the type's own container pockets, the array index being the `pocket` for put/pour: each {name ("" when
 	## not sent), volume_ml, max_weight_g, max_item_ml (-1 = only the volume), flags (POCKET_* bits)}. Empty when
 	## the type holds nothing or the bridge doesn't send pockets. Filled while the tables load, never changed after
@@ -321,6 +330,8 @@ func _read_table(table: String, v: Variant) -> void:
 			def.weapon = _int(r.get("weapon"), 0, 1, what + ".weapon")
 			def.main_use = _int(r.get("main_use"), MAIN_USE_NONE, MAIN_USE_USE, what + ".main_use")
 			def.uses = _int(r.get("uses"), 0, MAX_USES, what + ".uses")
+			def.arm = _int(r.get("arm"), ARM_NONE, ARM_LIVE, what + ".arm")
+			def.use_name = _str(r.get("use_name"), MAX_USE_NAME, what + ".use_name")
 			if r.has("pockets"):
 				def.pockets = _pockets(r["pockets"], what + ".pockets")
 				has_pockets = true

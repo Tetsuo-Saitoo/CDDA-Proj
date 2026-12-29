@@ -292,20 +292,26 @@ static func gun_has_mod(snap: Snapshot, uid: int) -> Variant:
 ## True when carried `item` is something to eat, drink or take (CONSUME_CATEGORIES), or holds one: its contents
 ## are the carried rows under it in `snap` (depth first). A gun, a fuel can or an empty bottle is not.
 static func consumable(item: ItemRef, snap: Snapshot, tables: IdTables) -> bool:
+	return consumed_type(item, snap, tables) >= 0
+
+
+## The itype a consume of `item` eats or drinks (consumable's rule): the item's own when it is food or drugs, else
+## the first such thing carried inside it (a bottle's water); -1 for none. HandTip names it (the click's words).
+static func consumed_type(item: ItemRef, snap: Snapshot, tables: IdTables) -> int:
 	if item == null or tables == null:
-		return false
+		return -1
 	if _eats(item.type, tables):
-		return true
+		return item.type
 	if snap == null:
-		return false
+		return -1
 	var c := snap.carried
 	var inside := {item.uid: true}
 	for i in range(0, c.size() - Snapshot.CARRIED_STRIDE + 1, Snapshot.CARRIED_STRIDE):
 		if inside.has(c[i + 2]) and c[i] != item.uid:
 			inside[c[i]] = true
 			if _eats(int(c[i + 1]), tables):
-				return true
-	return false
+				return int(c[i + 1])
+	return -1
 
 
 static func _eats(t: int, tables: IdTables) -> bool:

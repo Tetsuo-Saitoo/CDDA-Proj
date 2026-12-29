@@ -383,6 +383,8 @@ func _hand_ui(g: Dictionary, side: String) -> InspectSlot:
 		n.name = "Refused"
 		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.add_child(n)
+	var tip := hand_tip(hand)   # HandTip: what a click and a hold do; a blocked hand's reason first
+	gs.tooltip_text = "\n".join(([why] if why != "" else []) + ([tip] if tip != "" else []))
 	_group_slots[_gkey("hands", hand)] = gs
 	return gs
 

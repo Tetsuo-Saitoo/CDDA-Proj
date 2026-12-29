@@ -20,7 +20,9 @@ var item: ItemRef = null
 var pressed_ms := 0
 ## The direction answer a click's use is waiting for: {square, facing (absolute squares), until}; {} none.
 var ask := {}
-## The items a click's use was sent for, uid -> op ("use", "consume"), oldest first, at most MAX_SENT: their
+## The waiting press arms an explosive (on_press "arm"): let go early it only says so; held, it arms.
+var arming := false
+## The items a click's use was sent for, uid -> op ("use", "consume", "throw"), oldest first, at most MAX_SENT: their
 ## refusals are shown by the crosshair (shown_refusal), CDDA's reason.
 var sent := {}
 
@@ -39,7 +41,7 @@ static func vr_uses(def: IdTables.Def, it: ItemRef) -> bool:
 			and def.heal == 0 and def.main_use == IdTables.MAIN_USE_USE
 
 
-## A click's `op` ("use" or "consume") went out for item `uid`: its refusal is shown (shown_refusal).
+## A click's `op` ("use", "consume" or "throw") went out for item `uid`: its refusal is shown (shown_refusal).
 func note_sent(uid: int, op: String) -> void:
 	sent.erase(uid)
 	sent[uid] = op
@@ -48,7 +50,7 @@ func note_sent(uid: int, op: String) -> void:
 
 
 ## The text to show by the crosshair for ItemActions' refusal of `op` on `it` with CDDA's `why`, "" for none: every
-## "use" (only click-to-use sends it), and a "consume" a click sent (note_sent; forgotten once shown).
+## "use" (only click-to-use sends it), and a "consume" or "throw" a click sent (note_sent; forgotten once shown).
 func shown_refusal(it: ItemRef, op: String, why: String) -> String:
 	var mine: bool = it != null and sent.get(it.uid, "") == op
 	if mine:
@@ -77,17 +79,23 @@ static func not_sent(actions: ItemActions, backend: Object, it: ItemRef, in_hand
 	return "That item is gone."
 
 
-## A press on a held item with `uses` CDDA use actions (IdTables.Def.uses): "now" use it at once, "wait" wait for
-## the release (its use) or the hold (the menu of its uses).
-static func on_press(uses: int) -> String:
+## A press on a held item with `uses` CDDA use actions (IdTables.Def.uses) and arming state `arm` (Def.arm): an
+## explosive "arm" (wait: held long enough it arms, let go early nothing happens) or "throw" (armed: thrown now);
+## else "now" use it at once, "wait" wait for the release (its use) or the hold (the menu of its uses).
+static func on_press(uses: int, arm := IdTables.ARM_NONE) -> String:
+	if arm == IdTables.ARM_ARMS:
+		return "arm"
+	if arm == IdTables.ARM_LIVE:
+		return "throw"
 	return "wait" if uses >= 2 else "now"
 
 
-## The press of `b` on held `it` at `now` waits (on_press "wait").
-func start(b: StringName, it: ItemRef, now: int) -> void:
+## The press of `b` on held `it` at `now` waits (on_press "wait", or "arm" with `arms`).
+func start(b: StringName, it: ItemRef, now: int, arms := false) -> void:
 	button = b
 	item = it
 	pressed_ms = now
+	arming = arms
 
 
 func waiting() -> bool:
@@ -98,6 +106,7 @@ func waiting() -> bool:
 func cancel() -> void:
 	button = StringName()
 	item = null
+	arming = false
 
 
 ## How long the waiting button has been held at `now`, ms (0 when none waits).
@@ -106,7 +115,7 @@ func held_ms(now: int) -> int:
 
 
 ## Each frame while one waits: "" still waiting (or none waits), "click" let go before `hold_ms`, "menu" held
-## `hold_ms`. Either ends the wait; `item` is cleared with it, so take it first.
+## `hold_ms` (for an arming press: it arms). Either ends the wait; take `item` and `arming` first.
 func tick(now: int, down: bool, hold_ms: int) -> String:
 	if not waiting():
 		return ""

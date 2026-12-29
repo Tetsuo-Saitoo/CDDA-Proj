@@ -101,6 +101,9 @@ var _batch_why := ""
 ## True when the main hand is the left one (main's: HudSettings or, in VR, VrSettings): which hand the hands
 ## strip shows on the left and the Hold in left / right hand entries pick. Unset: right-handed.
 var main_on_left := Callable()
+## "main" / "off" -> what a click and a hold do with what that hand holds (main's HandTip line, "" none), shown as
+## its slot's tooltip in the hands strip. Unset: no tip.
+var tip_of := Callable()
 var _hands_box: HBoxContainer   # fixed above the columns: the two hands, then the Active list
 var _hand_why := {}      # "main" / "off" -> CDDA's last refusal of a hold or take into that hand, shown under it
 var _hold_for := {}      # uid -> the hand a hold or take of it went to (its refusal shows there), MAX_HOLDS_SENT
