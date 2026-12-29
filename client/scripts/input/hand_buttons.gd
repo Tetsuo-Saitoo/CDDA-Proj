@@ -33,6 +33,9 @@ const AIM_BUTTON := RIGHT
 const OFF_FIRE := "fp3d_fire_off"
 ## CDDA item categories that a click uses on what you face (no creature in reach).
 const USE_CATEGORIES: Array[String] = ["tools", "container"]
+## CDDA's item category of weapons with no weapon_category of their own: grenades, molotovs, dynamite, a baton. Never
+## click-to-use: a grenade's first use pulls its pin (lead-vr, 2026-12-28); they keep a weapon's click.
+const WEAPONS := "weapons"
 ## What such a click asks CDDA for, at the square you face (LiveSession.queue_action_at).
 const USE_ACTION := "examine"
 ## The Hands id of each button's hand (GrabController): the left one is the mouse's own, as `click` elsewhere.
@@ -48,13 +51,14 @@ static func gun_button(left_hand_main: bool) -> StringName:
 
 
 ## What a hand holding an item of `def` (null: nothing) does with a click: "empty", "gun", "item" (not a weapon, with
-## a main use: click-to-use), "use" or "strike". A weapon (IdTables.Def.weapon) keeps its click.
+## a main use: click-to-use), "use" or "strike". A weapon (IdTables.Def.weapon, or CDDA's category WEAPONS: a
+## grenade) keeps its click.
 static func kind_of(def: IdTables.Def) -> String:
 	if def == null:
 		return "empty"
 	if def.gun != "":
 		return "gun"
-	if def.weapon == 0 and def.main_use != IdTables.MAIN_USE_NONE:
+	if def.weapon == 0 and def.category != WEAPONS and def.main_use != IdTables.MAIN_USE_NONE:
 		return "item"
 	if def.category in USE_CATEGORIES:
 		return "use"

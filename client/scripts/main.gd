@@ -311,11 +311,12 @@ func _ready() -> void:
 	item_actions = ItemActions.new()
 	add_child(item_actions)
 	item_actions.refused.connect(func(_it: ItemRef, op: String, why: String) -> void:   # F1: CDDA's no to a fit / take-off
-		if op == "use" and not why.is_empty():   # click-to-use: CDDA's reason (dead batteries, nothing to do with it)
+		var click_why := hand_use.shown_refusal(_it, op, why)   # click-to-use: CDDA's reason (dead batteries, ...)
+		if click_why != "":
 			if vr == null:
-				grab.flash(why, true)
+				grab.flash(click_why, true)
 			else:
-				vr.refused_here(why)
+				vr.use_refused(_it, click_why)   # by the hand holding it
 		elif vr == null and op in ["mod_add", "mod_remove"] and not why.is_empty() and not vise_bench.clamped():
 			grab.flash(why, true))   # (at the vise its panel says it: ViseBench.on_refused)
 	hands = Hands.new(world, item_actions)
@@ -1667,13 +1668,20 @@ func _hand_use_tick() -> void:
 func _use_held(it: ItemRef, method: String, button: StringName) -> void:
 	grab.ask = {}
 	hand_use.ask = {}
+	var still := false
+	for h: String in ["main", "off"]:
+		var now_held: Variant = hud_data.held.get(h)
+		still = still or (now_held is ItemRef and (now_held as ItemRef).uid == it.uid)
 	if method == "" and ItemActions.consumable(it, world.snapshot, world.tables):
-		if not item_actions.consume(it):
-			grab.flash("You can't eat or drink that now.", true)
+		if item_actions.consume(it):
+			hand_use.note_sent(it.uid, "consume")   # its refusal shows by the crosshair (shown_refusal)
+		else:
+			grab.flash(HandUse.not_sent(item_actions, live, it, still, "consume_item"), true)
 		return
 	if not item_actions.use(it, method):
-		grab.flash("You can't use that now.", true)
+		grab.flash(HandUse.not_sent(item_actions, live, it, still, "use_item"), true)
 		return
+	hand_use.note_sent(it.uid, "use")
 	var now := Time.get_ticks_msec()
 	if method == "":
 		var hit := _cast_screen(_pointer())

@@ -123,6 +123,7 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	_test_held_aim(aim, ui, cam, me)
 	_test_use_hold(root)
 	_test_click_use()
+	_test_vr_click_use(root, world, tables)
 	aim.crosshair.free()
 	for n: Node in [cam, aim, ui, world]:
 		n.free()
@@ -2008,17 +2009,22 @@ func _test_click_use() -> void:
 				{"id": "phone_x", "category": "tools", "main_use": 3, "uses": 5},
 				{"id": "gun_x", "gun": "pistol", "weapon": 1, "main_use": 3, "uses": 2},
 				{"id": "knife_x", "category": "weapons", "weapon": 1}, {"id": "rock_x", "category": "spare_parts"},
-				{"id": "can_x", "category": "container"}]}
+				{"id": "can_x", "category": "container"},
+				{"id": "grenade_x", "category": "weapons", "main_use": 3, "uses": 1},
+				{"id": "bandage_x", "category": "drugs", "main_use": 3, "uses": 1, "heal": 5}]}
 	var t := IdTables.from_data(base)
 	var got := {}
-	for id: String in ["lamp_x", "bar_x", "apple_x", "book_x", "phone_x", "gun_x", "knife_x", "rock_x", "can_x"]:
+	for id: String in ["lamp_x", "bar_x", "apple_x", "book_x", "phone_x", "gun_x", "knife_x", "rock_x", "can_x",
+			"grenade_x", "bandage_x"]:
 		var d: IdTables.Def = t.def_named("itype", id) if t.is_valid() else null
 		got[id] = [d.weapon, d.main_use, d.uses, HandButtons.kind_of(d)] if d != null else null
 	var want := {"lamp_x": [0, 3, 1, "item"], "bar_x": [1, 3, 1, "use"], "apple_x": [0, 1, 0, "item"],
 			"book_x": [0, 2, 0, "item"], "phone_x": [0, 3, 5, "item"], "gun_x": [1, 3, 2, "gun"],
-			"knife_x": [1, 0, 0, "strike"], "rock_x": [0, 0, 0, "strike"], "can_x": [0, 0, 0, "use"]}
+			"knife_x": [1, 0, 0, "strike"], "rock_x": [0, 0, 0, "strike"], "can_x": [0, 0, 0, "use"],
+			"grenade_x": [0, 3, 1, "strike"], "bandage_x": [0, 3, 1, "item"]}
 	_check.call(got == want and HandButtons.kind_of(null) == "empty",
-			"click use: weapon / main use / uses read; a non-weapon with a use is \"item\", weapons keep theirs (%s)" % [got])
+			"click use: weapon / main use / uses read; a non-weapon with a use is \"item\", weapons (a grenade too) keep theirs (%s)"
+			% [got])
 	var let_in := []
 	for r: Dictionary in [{"weapon": 2}, {"weapon": -1}, {"weapon": "1"}, {"weapon": true}, {"main_use": 4},
 			{"main_use": -1}, {"main_use": 1.5}, {"main_use": [3]}, {"uses": IdTables.MAX_USES + 1}, {"uses": -1},
@@ -2053,10 +2059,11 @@ func _test_click_use() -> void:
 	var lamp_d: IdTables.Def = t.def_named("itype", "lamp_x") if t.is_valid() else null
 	var vr := [HandUse.vr_uses(lamp_d, it), HandUse.vr_uses(lamp_d, ItemRef.on_square(45, 1, Vector3i.ZERO)),
 			HandUse.vr_uses(lamp_d, null), HandUse.vr_uses(null, it)]
-	for id: String in ["bar_x", "apple_x", "book_x", "knife_x", "rock_x"]:
+	for id: String in ["bar_x", "apple_x", "book_x", "knife_x", "rock_x", "grenade_x", "bandage_x"]:
 		vr.append(HandUse.vr_uses(t.def_named("itype", id) if t.is_valid() else null, it))
-	_check.call(vr == [true, false, false, false, false, false, false, false, false],
-			"click use: VR's trigger uses a carried non-weapon with a use action only, not food, books or weapons (%s)" % [vr])
+	_check.call(vr == [true, false, false, false, false, false, false, false, false, false, false],
+			"click use: VR's trigger uses a carried non-weapon with a use action only, not food, books, first aid, grenades or weapons (%s)"
+			% [vr])
 	_check.call(presses == ["now", "now", "wait", "wait"]
 			and steps == ["", 100, "click", false, "", "", "menu", false, 0, false, ""],
 			"click use: one use at once; more: a click uses it, a hold of use_hold_ms lists them, cancel drops it (%s)"
@@ -2098,7 +2105,59 @@ func _test_click_use() -> void:
 	var calls_ok := b.calls == [[41.0, 1.0, t0], [42.0, 2.0, t0 + 1, "menu"], [43.0, 2.0, t0 + 2, "HEAT_FOOD-2"]]
 	a.on_events([{"kind": "item_result", "detail": t0, "amount": 0, "text": "The flashlight's batteries are dead."}])
 	var why_ok := seen == [[41, "use", "The flashlight's batteries are dead."]] and a.pending(41) == ""
+	# Not sent at all (ItemActions said no before the game saw it): the exact cause (lead-ui's rule), never a vague
+	# line. 42 and 43 still wait for their answers here.
+	var no_sim := NoSimBackend.new()
+	var p42 := ItemRef.on_player(42, 2, 0, -1, 0, Vector3i.ZERO)
+	var p46 := ItemRef.on_player(46, 2, 0, -1, 0, Vector3i.ZERO)
+	var whys := [HandUse.not_sent(a, null, p46, true, "use_item"), HandUse.not_sent(a, no_sim, p46, true, "use_item"),
+			HandUse.not_sent(a, b, p46, false, "use_item"), HandUse.not_sent(a, b, p42, true, "use_item"),
+			HandUse.not_sent(a, b, p46, true, "fly_item"), HandUse.not_sent(a, b, p46, true, "use_item")]
+	b.queued = HandUse.QUEUE_MAX
+	whys.append(HandUse.not_sent(a, b, p46, true, "use_item"))
+	b.queued = 0
+	for u in range(100, 100 + ItemActions.MAX_PENDING):
+		a.use(ItemRef.on_player(u, 2, 0, -1, 0, Vector3i.ZERO))
+	whys.append(HandUse.not_sent(a, b, p46, true, "use_item"))
+	_check.call(whys == ["No game is running.", "No game is running.", "That isn't in your hand any more.",
+			"Still busy with that item. Try again in a moment.", "This game can't do that yet.", "That item is gone.",
+			"The game still has %d actions to do. Try again in a moment." % HandUse.QUEUE_MAX,
+			"Still waiting on %d earlier actions. Try again in a moment." % ItemActions.MAX_PENDING],
+			"click use: a use that didn't go out says exactly why: no game, not in hand, busy, can't, queue, waiting, gone (%s)"
+			% [whys])
 	a.free()
+	# Shown by the crosshair: every refused "use", and a "consume" only when a click sent it (once); kept to MAX_SENT.
+	var hu2 := HandUse.new()
+	var r41 := ItemRef.on_player(41, 1, 0, -1, 0, Vector3i.ZERO)
+	hu2.note_sent(41, "consume")
+	var shown := [hu2.shown_refusal(r41, "consume", "You're full."), hu2.shown_refusal(r41, "consume", "again"),
+			hu2.shown_refusal(r41, "use", "dead"), hu2.shown_refusal(r41, "use", ""), hu2.shown_refusal(null, "consume", "x"),
+			hu2.shown_refusal(r41, "mod_add", "x")]
+	for u in range(1, 12):
+		hu2.note_sent(u, "consume")
+	var capped := hu2.sent.size() == HandUse.MAX_SENT and not hu2.sent.has(1) and hu2.sent.has(11)
+	# End to end: ItemActions' refusal of a clicked consume reaches the flash, one the click didn't send doesn't.
+	var a2 := ItemActions.new()
+	var b2 := UseBackend.new()
+	a2.backend = b2
+	var hu3 := HandUse.new()
+	var flashed: Array = []
+	a2.refused.connect(func(r: ItemRef, op: String, why: String) -> void:
+		var w := hu3.shown_refusal(r, op, why)
+		if w != "":
+			flashed.append(w))
+	var clicked_sent := a2.consume(ItemRef.on_player(47, 3, 0, -1, Snapshot.CARRIED_WIELDED, Vector3i.ZERO))
+	hu3.note_sent(47, "consume")
+	var t47: int = b2.calls[-1][2] if not b2.calls.is_empty() else -1
+	var keyed_sent := a2.consume(ItemRef.on_player(48, 3, 0, -1, 0, Vector3i.ZERO))
+	var t48: int = b2.calls[-1][2] if b2.calls.size() > 1 else -1
+	a2.on_events([{"kind": "item_result", "detail": t47, "amount": 0, "text": "You're full."},
+			{"kind": "item_result", "detail": t48, "amount": 0, "text": "You can't eat that."}])
+	a2.free()
+	_check.call(shown == ["You're full.", "", "dead", "", "", ""] and capped and clicked_sent and keyed_sent
+			and flashed == ["You're full."],
+			"click use: a refused use, and a refused eat or drink a click sent, show CDDA's reason; others not (%s %s)"
+			% [shown, flashed])
 	var ls := LiveSession.new()
 	var sim := UseSim.new()
 	ls._sim = sim
@@ -2113,6 +2172,67 @@ func _test_click_use() -> void:
 				{"op": "use", "item": 41, "type": 1, "method": "CROWBAR"}],
 			"click use: ItemActions.use / LiveSession.use_item send a tagged use, method only when set, refuse bad ones; CDDA's reason (%s %s %s)"
 			% [b.calls, seen, sim.sent])
+
+
+## VR click-to-use (lead-vr, 2026-12-28) through a real VrRig's press(): the main hand's trigger with a flashlight
+## and nothing else to do sends its use; a grenade (its use arms it) and bandages (first aid keeps VrAid's gesture)
+## send nothing; CDDA's refusal shows by the hand that holds the item (the off hand's lamp: by the off hand). The
+## mock tables don't send the new fields: they are set on those three Defs for this test and put back.
+func _test_vr_click_use(root: Node, world: WorldView, tables: IdTables) -> void:
+	var saved := {}
+	var fields := {"flashlight": [0, 3, 1, 0], "grenade": [0, 3, 1, 0], "bandages": [0, 3, 1, 5]}
+	for id: String in fields:
+		var d: IdTables.Def = tables.def_named("itype", id)
+		if d == null:
+			_check.call(false, "vr click use: the mock tables have %s" % id)
+			return
+		saved[id] = [d.weapon, d.main_use, d.uses, d.heal]
+		d.weapon = fields[id][0]
+		d.main_use = fields[id][1]
+		d.uses = fields[id][2]
+		d.heal = fields[id][3]
+	var acts := ItemActions.new()
+	root.add_child(acts)
+	var b := UseBackend.new()
+	acts.backend = b
+	var hs := Hands.new(world, acts)
+	root.add_child(hs)
+	var rig := VrRig.new(world, {"blink": false, "hands": "boxes"})
+	rig.hands = hs
+	root.add_child(rig)
+	var main_i := 0 if rig.main_ctrl() == rig.left else 1
+	var off_i := 1 - main_i
+	var ref := func(uid: int, id: String) -> ItemRef:
+		return ItemRef.on_player(uid, tables.index_of("itype", id), 0, -1, Snapshot.CARRIED_WIELDED, Vector3i.ZERO)
+	var sent := []
+	for pair: Array in [[61, "flashlight"], [62, "grenade"], [63, "bandages"]]:
+		hs.hand(VrRig.HAND_IDS[main_i]).held = {"kind": "item", "item": ref.call(pair[0], pair[1])}
+		var n := b.calls.size()
+		rig.press(rig.main_ctrl(), "trigger_click")
+		sent.append(b.calls.size() - n)
+	var lamp_call: Array = b.calls[0] if not b.calls.is_empty() else []
+	hs.hand(VrRig.HAND_IDS[main_i]).held = {}
+	var lamp: ItemRef = ref.call(65, "flashlight")
+	hs.hand(VrRig.HAND_IDS[off_i]).held = {"kind": "item", "item": lamp}
+	var buzz := rig.buzzes[off_i]
+	var main_buzz := rig.buzzes[main_i]
+	rig.use_refused(lamp, "Your flashlight (off) has 0 charges, but needs 1.")
+	var note: Label3D = rig.notes[off_i]
+	var by_off := note != null and note.visible and note.text == "Your flashlight (off) has 0 charges, but needs 1." \
+			and rig.buzzes[off_i] == buzz + 1 and rig.buzzes[main_i] == main_buzz
+	hs.hand(VrRig.HAND_IDS[off_i]).held = {}
+	for id: String in saved:
+		var d: IdTables.Def = tables.def_named("itype", id)
+		d.weapon = saved[id][0]
+		d.main_use = saved[id][1]
+		d.uses = saved[id][2]
+		d.heal = saved[id][3]
+	rig.free()
+	hs.free()
+	acts.free()
+	_check.call(sent == [1, 0, 0] and lamp_call.size() == 3 and lamp_call[0] == 61.0 and by_off,
+			"vr click use: the trigger uses a held flashlight (CDDA's use_item); a grenade or bandages send nothing; a refusal shows by the hand holding it (%s %s %s)"
+			% [sent, lamp_call, by_off])
 
 
 func _test_use_hold(root: Node) -> void:
@@ -2341,13 +2461,30 @@ static func _strings(n: int) -> Array:
 
 
 ## Stands in for CddaSim with queue_action_at: keeps what reached it.
-## A backend with use_item (ItemActions.use): records each call.
+## A backend with use_item (ItemActions.use) and consume_item: records each call; `queued` is its queue's length.
 class UseBackend extends RefCounted:
 	var calls: Array = []
+	var queued := 0
 
 	func use_item(uid: float, type: float, tag := 0, method := "") -> bool:
 		calls.append([uid, type, tag] if method == "" else [uid, type, tag, method])
 		return true
+
+	func consume_item(uid: float, type: float, tag := 0, _part := "") -> bool:
+		calls.append([uid, type, tag])
+		return true
+
+	func queued_actions() -> int:
+		return queued
+
+
+## A LiveSession with no game running (its sim gone).
+class NoSimBackend extends RefCounted:
+	func sim() -> RefCounted:
+		return null
+
+	func use_item(_uid: float, _type: float, _tag := 0, _method := "") -> bool:
+		return false
 
 
 ## A stand-in for CddaSim's queue_item_action (LiveSession.use_item): records what it is given.

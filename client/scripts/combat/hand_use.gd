@@ -20,13 +20,61 @@ var item: ItemRef = null
 var pressed_ms := 0
 ## The direction answer a click's use is waiting for: {square, facing (absolute squares), until}; {} none.
 var ask := {}
+## The items a click's use was sent for, uid -> op ("use", "consume"), oldest first, at most MAX_SENT: their
+## refusals are shown by the crosshair (shown_refusal), CDDA's reason.
+var sent := {}
+
+## At most this many sent uses are remembered (the oldest is forgotten).
+const MAX_SENT := 8
+## The bridge's action queue (LiveSession.queued_actions) holds this many.
+const QUEUE_MAX := 32   # the bridge's max_queued_actions (cdda/src/fp3d/bridge.h)
 
 
 ## VR (lead-vr's OK, 2026-12-21): a trigger with nothing else to do uses the carried item `it` in that hand when it
-## isn't a weapon and its main use is a use action (a flashlight, a lighter, a radio). Food, drink and books keep
-## their VR gestures (mouth, first aid); a weapon keeps its swing.
+## isn't a weapon and its main use is a use action (a flashlight, a lighter, a radio). Food, drink, books and first
+## aid (`heal`) keep their VR gestures (mouth, VrAid); a weapon keeps its swing; CDDA's "weapons" category (a grenade,
+## a molotov, dynamite: their first use arms them, no question asked) is never used by a trigger that missed.
 static func vr_uses(def: IdTables.Def, it: ItemRef) -> bool:
-	return def != null and it != null and it.carried and def.weapon == 0 and def.main_use == IdTables.MAIN_USE_USE
+	return def != null and it != null and it.carried and def.weapon == 0 and def.category != HandButtons.WEAPONS \
+			and def.heal == 0 and def.main_use == IdTables.MAIN_USE_USE
+
+
+## A click's `op` ("use" or "consume") went out for item `uid`: its refusal is shown (shown_refusal).
+func note_sent(uid: int, op: String) -> void:
+	sent.erase(uid)
+	sent[uid] = op
+	while sent.size() > MAX_SENT:
+		sent.erase(sent.keys()[0])
+
+
+## The text to show by the crosshair for ItemActions' refusal of `op` on `it` with CDDA's `why`, "" for none: every
+## "use" (only click-to-use sends it), and a "consume" a click sent (note_sent; forgotten once shown).
+func shown_refusal(it: ItemRef, op: String, why: String) -> String:
+	var mine: bool = it != null and sent.get(it.uid, "") == op
+	if mine:
+		sent.erase(it.uid)
+	return why if (op == "use" or mine) and not why.is_empty() else ""
+
+
+## Why a click's use didn't go out at all (ItemActions turned it down before the game saw it, so CDDA has no reason
+## of its own): no game; `it` no longer in a hand (`in_hand`); that item busy with an earlier action; the game can't do
+## `method` (the backend's); too many waiting; the bridge's queue full; else the item is gone (a stale handle).
+static func not_sent(actions: ItemActions, backend: Object, it: ItemRef, in_hand: bool, method: String) -> String:
+	if backend == null or not is_instance_valid(backend) or (backend.has_method("sim") and backend.call("sim") == null):
+		return "No game is running."
+	if not in_hand:
+		return "That isn't in your hand any more."
+	if actions != null and it != null and actions.pending(it.uid) != "":
+		return "Still busy with that item. Try again in a moment."
+	if not backend.has_method(method):
+		return "This game can't do that yet."
+	var waiting := actions.pending_count() if actions != null else 0
+	if waiting >= ItemActions.MAX_PENDING:
+		return "Still waiting on %d earlier actions. Try again in a moment." % waiting
+	var queued: Variant = backend.call("queued_actions") if backend.has_method("queued_actions") else 0
+	if queued is int and queued >= QUEUE_MAX:
+		return "The game still has %d actions to do. Try again in a moment." % queued
+	return "That item is gone."
 
 
 ## A press on a held item with `uses` CDDA use actions (IdTables.Def.uses): "now" use it at once, "wait" wait for

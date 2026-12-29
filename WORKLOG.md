@@ -1,5 +1,6 @@
 # WORKLOG
 
+- 2026-12-28 lead-combat: click-to-use after lead-ui's and lead-vr's reviews: exact reasons when a use isn't sent, clicked eat/drink refusals shown, grenades and first aid never click-used, VR refusals by the holding hand.
 - 2026-12-28 — Click-to-use (user): a click on what a hand holds, when it isn't a weapon, now does its basic use in CDDA: eat or drink it, read it, switch a flashlight on or off, light a fire with a lighter at the square you look at. Hold the button (0.45 s by default, set on Options > Controls) on an item with several uses and a ring fills, then CDDA's list of its uses shows. Weapons still attack. VR: the trigger uses a held device; not tried in a headset.
 - 2026-12-21 — Tab inventory (user): a list scrolled down (a pocket, the backpack) no longer snaps back to the top. Every new snapshot rebuilt every list, and in real time one comes each turn. Now a snapshot that changes nothing shown rebuilds nothing, and a rebuild keeps each list where it was scrolled. Opening the view still starts at the top.
 - 2026-12-21 — VR: lighting or putting out a fire by hand, and first aid by hand, no longer say "You can't do that now." when the game won't take the action; they say why (no game running, the game's queue full, too many actions waiting, the item gone). Not tried in a headset yet.

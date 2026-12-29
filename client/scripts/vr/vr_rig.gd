@@ -1685,8 +1685,20 @@ func use_held(c: XRController3D) -> bool:
 		feel(c, 0.3, 0.05)
 	else:
 		_feel(c)
-		say(i, "You can't use that now.")
+		say(i, HandUse.not_sent(hands.actions, hands.actions.backend, it, true, "use_item"))   # exactly why
 	return true
+
+
+## Click-to-use: CDDA refused the use of `it` with `why` (main.gd): a buzz and the reason by the hand holding it, else
+## by the main hand.
+func use_refused(it: ItemRef, why: String) -> void:
+	var i := 0 if main_ctrl() == left else 1
+	for h in 2:
+		var held := held_item(h)
+		if it != null and held != null and held.uid == it.uid:
+			i = h
+	_feel(_ctrl(i))
+	say(i, why)
 
 
 ## The item hand i holds (ItemRef), null when it holds none.
