@@ -1671,6 +1671,24 @@ func refused_here(reason: String) -> void:
 	say(i, reason)
 
 
+## Click-to-use (lead-combat; lead-vr's OK, 2026-12-21): the trigger of controller c with nothing else to do, a
+## carried item in that hand that HandUse.vr_uses (a flashlight switched on, a lighter's fire): CDDA's own use of it
+## (ItemActions.use; CDDA's prompts are VR requests, its refusal comes back as refused_here). True when sent or
+## refused here. Not tried in a headset.
+func use_held(c: XRController3D) -> bool:
+	var i := 0 if c == left else 1
+	var it := held_item(i)
+	if hands == null or world.tables == null or ui_open() or pull.hand >= 0 \
+			or not HandUse.vr_uses(world.tables.def_at("itype", it.type) if it != null else null, it):
+		return false
+	if hands.actions.use(it):
+		feel(c, 0.3, 0.05)
+	else:
+		_feel(c)
+		say(i, "You can't use that now.")
+	return true
+
+
 ## The item hand i holds (ItemRef), null when it holds none.
 func held_item(i: int) -> ItemRef:
 	if hands == null:
@@ -2614,7 +2632,8 @@ func press(c: XRController3D, n: String, pad := Vector2.INF) -> void:
 			use_stair(c, s)
 		elif c == main_ctrl() and gaze_throw(c):
 			pass   # an item in the main hand thrown where the tracked eyes look
-		elif not pull_with(c) and not open_tray(c) and not open_cargo(c, true) and not open_work(c):
+		elif not pull_with(c) and not open_tray(c) and not open_cargo(c, true) and not open_work(c) \
+				and not use_held(c):
 			_feel(c)
 		return
 	if n == "grip_click":

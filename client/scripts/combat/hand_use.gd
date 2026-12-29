@@ -22,6 +22,13 @@ var pressed_ms := 0
 var ask := {}
 
 
+## VR (lead-vr's OK, 2026-12-21): a trigger with nothing else to do uses the carried item `it` in that hand when it
+## isn't a weapon and its main use is a use action (a flashlight, a lighter, a radio). Food, drink and books keep
+## their VR gestures (mouth, first aid); a weapon keeps its swing.
+static func vr_uses(def: IdTables.Def, it: ItemRef) -> bool:
+	return def != null and it != null and it.carried and def.weapon == 0 and def.main_use == IdTables.MAIN_USE_USE
+
+
 ## A press on a held item with `uses` CDDA use actions (IdTables.Def.uses): "now" use it at once, "wait" wait for
 ## the release (its use) or the hold (the menu of its uses).
 static func on_press(uses: int) -> String:

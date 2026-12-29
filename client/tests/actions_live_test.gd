@@ -1343,12 +1343,13 @@ func _hand_buttons_live() -> void:
 	_check(cam != null and bad.is_empty() and quiet and _main.aim.smash_square == null,
 			("hands: in first person LMB / RMB at the sky plan no smash, no swing and no fill / pour (%s); a real click "
 			+ "with nothing to use queues nothing and no turn passes (%s)") % [plans, quiet])
-	# main's wiring by what the left hand holds: a lighter (a tool) asks CDDA's examine of the square you face (its
-	# own prompts), never E's fp3d_use; a rock (no tool, no creature) only takes stairs
+	# main's wiring by what the left hand holds: a lighter (not a weapon, with a use) is click-to-use (lead-combat,
+	# 2026-12-28: CDDA's own use of it); an empty bottle (a container with no use) asks CDDA's examine of the square
+	# you face (its own prompts), never E's fp3d_use; a rock (no tool, no creature) only takes stairs
 	var slot := HudSettings.hand_for("left", _main.hud_settings.left_handed())
 	var held0: Variant = _main.hud_data.held.get(slot)
 	var tool_plan := []
-	for id in ["lighter", "rock"]:
+	for id in ["bottle_plastic", "rock", "lighter"]:
 		var ref := ItemRef.new()
 		ref.uid = 999999
 		ref.type = _main.world.tables.index_of("itype", id)
@@ -1362,9 +1363,10 @@ func _hand_buttons_live() -> void:
 	var sq: Variant = tool_plan[0][2]
 	_check(tool_plan[0][0] == "use" and tool_plan[0][1] == "examine" and sq is Vector3i
 			and maxi(absi((sq as Vector3i).x - me.x), absi((sq as Vector3i).y - me.y)) == 1 and (sq as Vector3i).z == me.z
-			and tool_plan[1][0] == "stairs" and tool_plan[1][1] == "",
-			"hands: a tool in the left hand: CDDA's examine of the square you face, next to you; a rock: only stairs (%s)"
-			% [tool_plan])
+			and tool_plan[1][0] == "stairs" and tool_plan[1][1] == "" and tool_plan[2][0] == "item"
+			and tool_plan[2][2] is ItemRef and (tool_plan[2][2] as ItemRef).uid == 999999,
+			("hands: an empty bottle in the left hand: CDDA's examine of the square you face, next to you; a rock: only "
+			+ "stairs; a lighter: its own use (%s)") % [tool_plan])
 	_main.fp.set_look(yaw0, pitch0)
 	_main._set_view(view0)
 	await _frames(2)

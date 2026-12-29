@@ -2050,6 +2050,13 @@ func _test_click_use() -> void:
 	hu.start(R, it, 3000)
 	hu.cancel()
 	steps.append_array([hu.waiting(), hu.tick(3100, false, 450)])
+	var lamp_d: IdTables.Def = t.def_named("itype", "lamp_x") if t.is_valid() else null
+	var vr := [HandUse.vr_uses(lamp_d, it), HandUse.vr_uses(lamp_d, ItemRef.on_square(45, 1, Vector3i.ZERO)),
+			HandUse.vr_uses(lamp_d, null), HandUse.vr_uses(null, it)]
+	for id: String in ["bar_x", "apple_x", "book_x", "knife_x", "rock_x"]:
+		vr.append(HandUse.vr_uses(t.def_named("itype", id) if t.is_valid() else null, it))
+	_check.call(vr == [true, false, false, false, false, false, false, false, false],
+			"click use: VR's trigger uses a carried non-weapon with a use action only, not food, books or weapons (%s)" % [vr])
 	_check.call(presses == ["now", "now", "wait", "wait"]
 			and steps == ["", 100, "click", false, "", "", "menu", false, 0, false, ""],
 			"click use: one use at once; more: a click uses it, a hold of use_hold_ms lists them, cancel drops it (%s)"

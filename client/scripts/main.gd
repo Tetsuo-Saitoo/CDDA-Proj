@@ -311,8 +311,11 @@ func _ready() -> void:
 	item_actions = ItemActions.new()
 	add_child(item_actions)
 	item_actions.refused.connect(func(_it: ItemRef, op: String, why: String) -> void:   # F1: CDDA's no to a fit / take-off
-		if vr == null and op == "use" and not why.is_empty():
-			grab.flash(why, true)   # click-to-use: CDDA's reason (dead batteries, nothing to do with it)
+		if op == "use" and not why.is_empty():   # click-to-use: CDDA's reason (dead batteries, nothing to do with it)
+			if vr == null:
+				grab.flash(why, true)
+			else:
+				vr.refused_here(why)
 		elif vr == null and op in ["mod_add", "mod_remove"] and not why.is_empty() and not vise_bench.clamped():
 			grab.flash(why, true))   # (at the vise its panel says it: ViseBench.on_refused)
 	hands = Hands.new(world, item_actions)
