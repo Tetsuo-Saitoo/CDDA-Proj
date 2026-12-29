@@ -67,6 +67,14 @@ class Cooker extends Backend:
 class Firer extends RefCounted:
 	var fires: Array = []
 	var refuse_fire := false
+	var game := true    # LiveSession.sim(): null without a game
+	var queued := 0     # LiveSession.queued_actions()
+
+	func sim() -> Variant:
+		return self if game else null
+
+	func queued_actions() -> int:
+		return queued
 
 	func light_fire(pos: Vector3i, player: Vector3i, uid := -1.0, type := -1.0, _tag := 0) -> bool:
 		if refuse_fire:
@@ -85,8 +93,14 @@ class Firer extends RefCounted:
 class Live extends Cooker:
 	signal events_arrived(events: Array)
 	var fire_tags: Array = []
+	var queue_full := false   # the bridge's queue full: light_fire refuses, queued_actions says so
+
+	func queued_actions() -> int:
+		return VrResults.QUEUE_MAX if queue_full else 0
 
 	func light_fire(_pos: Vector3i, _player: Vector3i, _uid := -1.0, _type := -1.0, tag := 0) -> bool:
+		if queue_full:
+			return false
 		fire_tags.append(tag)
 		return true
 
@@ -666,6 +680,21 @@ func _test_fire() -> void:
 			% [[r1, r2, r3, r4, r5], b.fires])
 	b.refuse_fire = true
 	_check.call(f.press(_over(Vector3i(4, 5, 0)), null) == "refused" and f.sent == 3, "vr fire: the backend says no: 'refused'")
+	var whys: Array = [f.why]
+	b.queued = VrResults.QUEUE_MAX
+	f.press(_over(Vector3i(4, 5, 0)), null)
+	whys.append(f.why)
+	b.game = false
+	f.press(_over(Vector3i(4, 5, 0)), null)
+	whys.append(f.why)
+	b.game = true
+	b.queued = 0
+	f.press(_over(pile), lighter)
+	whys.append(f.why)
+	b.refuse_fire = false
+	_check.call(whys == ["That square can't be reached.", "The game still has 32 actions to do. Try again in a moment.",
+			VrResults.NO_GAME, "That item is gone."] and f.sent == 3,
+			"vr fire: a refused press says exactly why: the square, the game's queue full, no game, the item gone (%s)" % [whys])
 	f.update(0.016, [_over(e), _over(Vector3i(9, 9, 0))], [lighter, null])
 	var h0: Label3D = f.hints[0]
 	var shown := h0 != null and h0.visible and h0.text == "trigger: light it with hotplate" \
@@ -963,8 +992,15 @@ func _test_rig_answers() -> void:
 	b.events_arrived.emit([{"kind": "message", "text": "You successfully light a fire."},
 			{"kind": "item_result", "amount": 1, "detail": tag2, "text": ""}])
 	var done := rig.notes[1].text == "You successfully light a fire." and rig.buzzes[1] == buzz2
-	_check.call(pressed and tag >= VrResults.TAG_BASE and tag2 == tag + 1 and refused and done,
-			"vr fire: CDDA's answer by the hand that pressed: refused, a buzz and why; done, its message (%s)" % [b.fire_tags])
+	b.queue_full = true
+	rig.fire.update(VrFire.PRESS_S + 0.1, [], [])
+	var buzz3 := rig.buzzes[1]
+	rig.fire_press(rig.right)
+	var not_sent: bool = rig.notes[1].text == "The game still has 32 actions to do. Try again in a moment." \
+			and rig.buzzes[1] == buzz3 + 1 and b.fire_tags.size() == 2
+	b.queue_full = false
+	_check.call(pressed and tag >= VrResults.TAG_BASE and tag2 == tag + 1 and refused and done and not_sent,
+			"vr fire: CDDA's answer by the hand that pressed: refused, a buzz and why; done, its message; not sent, a buzz and exactly why (%s)" % [b.fire_tags])
 	var ct := rig.results.open({"kind": "cook", "uid": 100, "name": "Soup"})
 	rig.cook._sent[100] = {"sig": 0, "name": "Soup", "at": 0.0}
 	rig.on_events([{"kind": "item_result", "amount": 0, "detail": ct, "text": "You can't see to craft!"}])

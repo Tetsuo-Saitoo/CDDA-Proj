@@ -82,7 +82,7 @@ func _initialize() -> void:
 	preload("res://tests/vr_range_tests.gd").new().run(root, _check, tables)
 	preload("res://tests/vr_cook_tests.gd").new().run(root, _check, tables)
 	preload("res://tests/vr_wheel_tests.gd").new().run(root, _check, tables)
-	preload("res://tests/inspect_tests.gd").new().run(root, _check, data, tables)
+	await preload("res://tests/inspect_tests.gd").new().run(root, _check, data, tables)   # the scroll test needs frames
 	preload("res://tests/vise_bench_tests.gd").new().run(root, _check, data, tables)
 	preload("res://tests/eye_tests.gd").new().run(root, _check)
 	preload("res://tests/clock_tests.gd").new().run(root, _check)

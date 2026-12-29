@@ -83,6 +83,7 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	_test_gun_mods(data)
 	_test_active(data)
 	_test_strip()
+	await _test_scroll(root, data)
 	_view.free()
 	_hands.free()
 	_actions.free()
@@ -217,6 +218,16 @@ func _test_pockets() -> void:
 
 
 func _setup(root: Node, data: Variant) -> bool:
+	_snap = Snapshot.from_data(_town(data))
+	_check.call(_snap.is_valid() and _snap.player_pos == P and _snap.carried.size() == 6 * Snapshot.CARRIED_STRIDE,
+			"inspect: test town loads with a worn sack and backpack " + _snap.error)
+	if not _snap.is_valid():
+		return false
+	return _setup_view(root)
+
+
+## The mock town's data with the test's piles and what the player carries, then `extra` carried rows.
+func _town(data: Variant, extra: Array = []) -> Dictionary:
 	var d: Dictionary = (data as Dictionary).duplicate(true)
 	for sm: Dictionary in d["submaps"]:
 		var pos: Array = sm["pos"]
@@ -235,12 +246,11 @@ func _setup(root: Node, data: Variant) -> bool:
 		[ROCK, _it["rock"], SACK, 0, 0],
 		[BOTTLE, _it["bottle_plastic"], SACK, 1, 0],
 		[WATER, _it["water_clean"], BOTTLE, 0, 0],
-	]
-	_snap = Snapshot.from_data(d)
-	_check.call(_snap.is_valid() and _snap.player_pos == P and _snap.carried.size() == 6 * Snapshot.CARRIED_STRIDE,
-			"inspect: test town loads with a worn sack and backpack " + _snap.error)
-	if not _snap.is_valid():
-		return false
+	] + extra
+	return d
+
+
+func _setup_view(root: Node) -> bool:
 	_mock = MockItems.new(_snap, _tables)
 	_mock.seed()
 	_world = WorldView.new()
@@ -264,6 +274,71 @@ func _setup(root: Node, data: Variant) -> bool:
 		return _mode[0]
 	root.add_child(_view)
 	return true
+
+
+## The lists keep their scroll (the user, 2026-12-21: a pocket's list scrolled down snapped back to the top at once,
+## as every new snapshot rebuilt every list). A snapshot that changes nothing shown rebuilds nothing; one that
+## changes a row (one more stone) rebuilds, and the list stays where it was scrolled, from the first frame; opening
+## the view starts at the top. The backpack holds 40 stones, so its column scrolls.
+func _test_scroll(root: Node, data: Variant) -> void:
+	var tree := root.get_tree()
+	var stones := []
+	for i in 40:
+		stones.append([9000 + i, _it["rock"], PACK, 0, 0])
+	var town := _town(data, stones)
+	var pack := "worn:%d" % PACK
+	_view.close()
+	_world.apply_snapshot(Snapshot.from_data(town))
+	_view.open()
+	for i in 3:
+		await tree.process_frame
+	var sc := _view._col_scroll.get(pack) as ScrollContainer
+	var room: float = sc.get_v_scroll_bar().max_value - sc.size.y if sc != null else 0.0
+	if sc == null or room < 300.0:
+		_check.call(false, "scroll: the backpack's 40 stones make its column scroll (%s, %.0f px past its height)"
+				% [sc, room])
+		_view.close()
+		_world.apply_snapshot(_snap)
+		return
+	sc.scroll_vertical = 250
+	var sc_id := sc.get_instance_id()
+	await tree.process_frame
+	var row := _view.row_slot(STONE)
+	_world.apply_snapshot(Snapshot.from_data(town))   # the same items again: nothing shown changes
+	_view.refresh()
+	for i in 3:
+		await tree.process_frame
+	var same_row := _view.row_slot(STONE) == row
+	var same_kept: bool = is_instance_valid(sc) and sc.scroll_vertical == 250 and same_row
+	var same_at := sc.scroll_vertical if is_instance_valid(sc) else -1
+	stones.append([9040, _it["rock"], PACK, 0, 0])
+	_world.apply_snapshot(Snapshot.from_data(_town(data, stones)))   # one more stone: the rows change
+	_view.refresh()
+	await tree.process_frame
+	await tree.process_frame
+	var sc2 := _view._col_scroll.get(pack) as ScrollContainer
+	var first := sc2.scroll_vertical if sc2 != null else -1
+	await tree.process_frame
+	await tree.process_frame
+	var rows := sc2.get_child(0) as Control if sc2 != null else null
+	var changed_kept: bool = sc2 != null and sc2.get_instance_id() != sc_id and first == 250 and sc2.scroll_vertical == 250 \
+			and rows != null and is_equal_approx(rows.position.y, -250.0) and _view.row_slot(9040) != null
+	var second := sc2.scroll_vertical if sc2 != null else -1
+	var rows_y := rows.position.y if rows != null else 0.0
+	_view.close()
+	_view.open()
+	await tree.process_frame
+	await tree.process_frame
+	var sc3 := _view._col_scroll.get(pack) as ScrollContainer
+	var reopened_top: bool = sc3 != null and sc3.scroll_vertical == 0
+	_check.call(same_kept and changed_kept and reopened_top,
+			("scroll: the backpack's list scrolled down stays there: a snapshot that changes nothing rebuilds nothing "
+			+ "(scroll %d, same row %s), one more stone rebuilds and it holds from the first frame (%d, then %d, rows at "
+			+ "%.0f); reopened: at the top (%d)") % [same_at, same_row, first,
+			second, rows_y,
+			sc3.scroll_vertical if sc3 != null else -1])
+	_view.close()
+	_world.apply_snapshot(_snap)
 
 
 ## Uid of the first handle of `type` on square p, -1 if none.

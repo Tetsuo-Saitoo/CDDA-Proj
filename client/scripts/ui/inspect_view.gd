@@ -131,6 +131,8 @@ func open() -> void:
 	_hold_for.clear()
 	selection.clear()
 	_anchor = -1
+	_scrolls.clear()   # opened: each list from its top
+	_scroll_keep = {}
 	visible = true
 	rebuild()
 	opened.emit()
@@ -187,6 +189,12 @@ func _input(event: InputEvent) -> void:
 
 func _process(_delta: float) -> void:
 	if _dirty and visible and not _paint and not (is_inside_tree() and get_viewport().gui_is_dragging()):
-		rebuild()
+		if _forced:
+			rebuild()
+		elif _view_changed():
+			rebuild(false)   # its cols are the fresh ones
+		else:
+			_dirty = false   # a snapshot that changes nothing shown: no rebuild, each list stays as scrolled
+	_scroll_step()
 	if _batch_total > 0:
 		_run_batch()

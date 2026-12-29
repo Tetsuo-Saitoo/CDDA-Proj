@@ -190,6 +190,10 @@ func why_not(cmd: String) -> String:
 	return reason(read, cmd)
 
 
+## A refused command with nothing to say (VehicleWorkData.refusal's last fallback).
+const NO_REASON := {"ok": false, "text": "", "reason": 0, "lines": []}
+
+
 ## Why read `r` doesn't let `cmd` go, in CDDA's words ("" when it does).
 static func reason(r: Dictionary, cmd: String) -> String:
 	if r.is_empty():
@@ -200,7 +204,7 @@ static func reason(r: Dictionary, cmd: String) -> String:
 		if t is String and not (t as String).is_empty():
 			return (t as String).left(MAX_PANEL)
 		return "The game couldn't answer (%s)." % (e as String).left(80) if e is String and not (e as String).is_empty() \
-				else "Not possible now."
+				else VehicleWorkData.refusal(NO_REASON)   # the flat view's own last words, so the two can't drift
 	return VehicleWorkData.refusal(VehicleWorkData.command_of(r, cmd))
 
 

@@ -30,6 +30,7 @@ const HAND_ROWS := 3             # rows a hand (or the Active list) shows before
 const PIN_ROW_H := 40.0          # a pinned row: its name and where it is
 const HOLD := {"left": "Hold in left hand", "right": "Hold in right hand"}
 const MAX_HOLDS_SENT := 32       # holds and takes waiting for CDDA's answer, remembered for a refusal's hand
+const SCROLL_HOLD_FRAMES := 1    # frames after a rebuild that put a list cut short by its layout back (_scroll_step)
 
 var hands: Hands
 var actions: ItemActions
@@ -47,6 +48,11 @@ var selection := {}
 
 var _prev_mouse: int = Input.MOUSE_MODE_VISIBLE
 var _dirty := false
+var _forced := false     # _dirty from the view's own change (an action sent or judged): rebuilt even if the rows match
+var _shown_key: Array = []   # what the last rebuild drew (_view_key): a snapshot that changes none of it rebuilds nothing
+var _scrolls := {}       # list key (column id, "hands:<hand>", "active") -> its ScrollContainer
+var _scroll_keep := {}   # list key -> where it was scrolled before the last rebuild (_hold_scroll, _scroll_step)
+var _scroll_frames := 0  # frames left that _scroll_step puts the lists back
 var _box: HBoxContainer
 var _head: Label
 var _status: Label
@@ -106,9 +112,16 @@ var _sel_style := _style(SELECTED, 0)
 var _no_style := StyleBoxEmpty.new()
 
 
-## Something changed (a snapshot, an action sent or judged): rebuilt on the next frame while open.
+## A new snapshot (main): rebuilt on the next frame while open, only when it changes what the view shows (the rows,
+## their tiles and glow, the hands' order); a rebuild keeps each list where it was scrolled.
 func refresh() -> void:
 	_dirty = true
+
+
+## The view's own change (an action sent or judged, a refusal under a hand): rebuilt on the next frame while open.
+func _redraw() -> void:
+	_dirty = true
+	_forced = true
 
 
 ## The slot of item `uid`'s row, of a column, or of a group (pocket index / square), null if none shown.

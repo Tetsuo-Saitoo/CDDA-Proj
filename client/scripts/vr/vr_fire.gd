@@ -29,6 +29,8 @@ var backend: Object = null
 var results: VrResults = null
 var hints: Array[Label3D] = [null, null]   # the line by each hand
 var sent := 0               # ops the backend took (tests)
+## Why the last press was "refused" (VrResults.not_sent: no game, its queue full, the item gone); VrRig says it.
+var why := ""
 var _last := {}             # square -> clock of its last op
 var _clock := 0.0
 
@@ -95,6 +97,8 @@ func press(pt: Vector3, held: Variant, hand := -1) -> String:
 	if not (ok is bool and ok):
 		if results != null:
 			results.close(tag)
+		var method := "extinguish_fire" if t["op"] == EXTINGUISH else "light_fire"
+		why = VrResults.not_sent(backend, method, "That item is gone." if t["item"] != null else "That square can't be reached.")
 		return "refused"
 	_last[sq] = _clock
 	sent += 1

@@ -12,14 +12,21 @@ class Backend:
 	extends RefCounted
 	var calls: Array = []
 	var tags: Array = []
+	var queued := 0      # the bridge's queue (LiveSession.queued_actions): full refuses
+	var game := true     # LiveSession.sim(): null without a game, which refuses
 
 	func consume_item(uid: float, type: float, tag := 0, part := "") -> bool:
+		if not game or queued >= VrResults.QUEUE_MAX:
+			return false
 		calls.append([uid, type, part])
 		tags.append(tag)
 		return true
 
+	func sim() -> Variant:
+		return self if game else null
+
 	func queued_actions() -> int:
-		return 0
+		return queued
 
 
 func run(root: Node, check: Callable) -> void:
@@ -136,6 +143,19 @@ func _test_apply(rig: VrRig, acts: ItemActions, be: Backend) -> void:
 	a.update(0, bandage, chest, 0.4)
 	a.update(0, bandage, chest, 0.4)
 	acts.clear()
+	var whys: Array = []
+	for state: Array in [[VrResults.QUEUE_MAX, true], [0, false]]:   # not sent: the game's queue full, no game
+		be.queued = state[0]
+		be.game = state[1]
+		a.update(0, bandage, Vector3(0.6, 1.4, -0.6), 0.1)
+		a.update(0, bandage, chest, 0.4)
+		var r := a.update(0, bandage, chest, 0.4)
+		whys.append([r, rig.notes[0].text])
+	be.queued = 0
+	be.game = true
+	var not_sent: bool = whys == [[VrAid.NONE, "The game still has 32 actions to do. Try again in a moment."],
+			[VrAid.NONE, VrResults.NO_GAME]] and a._sent.is_empty() and a._watch.is_empty()
+	_check.call(not_sent, "vr aid: a treatment the game wouldn't take says exactly why by the hand (%s)" % [whys])
 	var words := [VrAid.treated("arm_l", {"bleed": 5, "bandaged": 0, "disinfected": 0, "bite": 0, "infected": 0},
 			{"bleed": 0, "bandaged": 3, "disinfected": 2, "bite": 0, "infected": 0}),
 			VrAid.treated("leg_r", {"bleed": 9, "bandaged": 0, "disinfected": 0, "bite": 4, "infected": 0},

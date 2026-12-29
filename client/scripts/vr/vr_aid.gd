@@ -148,7 +148,8 @@ func update(i: int, item: ItemRef, at: Vector3, delta: float) -> int:
 	_mark(i, null)
 	if not actions.consume(item, p):
 		rig.feel(c)
-		rig.say(i, "You can't do that now.")
+		rig.say(i, VrResults.not_sent(actions.backend, "consume_item", "That item is gone.", actions.pending_count(),
+				ItemActions.MAX_PENDING))   # never sent: why it wasn't (_heal already ruled out a busy item)
 		return NONE
 	_sent[item.uid] = i
 	var was := state_of(p, rig.world.snapshot, rig.world.tables)

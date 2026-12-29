@@ -18,6 +18,10 @@ const MAX_MESSAGES := 4           # messages kept per op
 const TEXT_MAX := 120
 const FORGET_S := 120.0
 const NOT_DONE := "Not done."
+## Why an op didn't go out at all (not_sent): CDDA never saw it, so it has no reason of its own.
+const NO_GAME := "No game is running."
+const NO_OP := "This game can't do that from VR."
+const QUEUE_MAX := 32   # the bridge's max_queued_actions (cdda/src/fp3d/bridge.h)
 
 var _ops := {}     # tag -> {info, messages: Array[String], at}, oldest first
 var _tag := 0      # the last tag given, TAG_BASE..TAG_END (0: none yet)
@@ -38,6 +42,22 @@ func open(info: Dictionary) -> int:
 
 func close(tag: int) -> void:
 	_ops.erase(tag)
+
+
+## Why `backend` (LiveSession) wouldn't take an op through `method`: no game (no backend, or LiveSession.sim()
+## null), no such op, `waiting` of the client's own `max_waiting` already out (0: no such cap), the bridge's queue
+## full (LiveSession.queued_actions()); else `other`, the op's own reason (its item or square was refused).
+static func not_sent(backend: Object, method: String, other: String, waiting := 0, max_waiting := 0) -> String:
+	if backend == null or not is_instance_valid(backend) or (backend.has_method("sim") and backend.call("sim") == null):
+		return NO_GAME
+	if not backend.has_method(method):
+		return NO_OP
+	if max_waiting > 0 and waiting >= max_waiting:
+		return "Still waiting on %d earlier actions. Try again in a moment." % waiting
+	var queued: Variant = backend.call("queued_actions") if backend.has_method("queued_actions") else 0
+	if queued is int and queued >= QUEUE_MAX:
+		return "The game still has %d actions to do. Try again in a moment." % queued
+	return other
 
 
 ## Ops waiting for their answer.
