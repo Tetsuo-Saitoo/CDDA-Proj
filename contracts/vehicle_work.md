@@ -189,10 +189,10 @@ requests the client answers (a yes / no `popup` has no cancel: answer `YES` or `
 
 - Before anything else, a `popup` (yes / no) when the vehicle belongs to someone else ("This vehicle belongs
   to: ..., there may be consequences if you are observed interacting with it, continue?"). CDDA asks this before
-  it checks the requirements, as its own screen does. No: nothing starts, and the event's text is "". A vehicle
+  it checks the requirements, as its own screen does. No: nothing starts, and the event says why (CDDA's message, else "The work wasn't started."). A vehicle
   with no owner becomes the player's when work on it is started, as in CDDA.
 - Before the start, a `popup` (yes / no) when the work would make an aircraft unfit to fly. No: nothing starts,
-  and the event's text is "".
+  and the event says why, as above.
 - When the work finishes, a `menu` when more than one component or tool could be used up for it.
 
 The `work_result` event says the work was **started** (`amount` 1), not that it is finished. What it did shows
