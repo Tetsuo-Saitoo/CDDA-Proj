@@ -135,7 +135,7 @@ func _view_key() -> Array:
 	var looks := {}
 	for uid: int in _rows_by_uid:
 		looks[uid] = [is_active(uid), tile_of(uid)]
-	return [bool(main_on_left.call()) if main_on_left.is_valid() else false, _plain(cols), looks]
+	return [bool(main_on_left.call()) if main_on_left.is_valid() else false, _plain(cols), looks, offhand_blocked()]
 
 
 ## `v` with every item (ItemRef) as an array of its fields, so two snapshots' rows compare by value.

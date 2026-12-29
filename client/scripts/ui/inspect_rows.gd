@@ -362,7 +362,14 @@ func _hand_ui(g: Dictionary, side: String) -> InspectSlot:
 	var list: Array = g["rows"]
 	var head := "%s hand (%s)" % [side.capitalize(), hand]
 	v.add_child(_label(head if list.is_empty() else "%s   %s" % [head, _totals(g)], Color.WHITE))
-	if list.is_empty():
+	var blocked := offhand_blocked() if hand == "off" and list.is_empty() else ""
+	if blocked != "":   # a two-handed weapon in the main hand (CDDA's rule and words): this hand is taken
+		var b := _label("   " + blocked, DIM)
+		b.name = "Blocked"
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(b)
+		gs.tooltip_text = blocked
+	elif list.is_empty():
 		v.add_child(_label("   (empty)", DIM))   # in the hand's own slot: a drop on it goes to this hand
 	else:
 		var sc := ScrollContainer.new()

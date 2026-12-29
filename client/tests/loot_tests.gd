@@ -617,7 +617,7 @@ func _test_desk_tray() -> void:
 	var said := [g._flash, g._flash_bad]
 	g.item_hover = {}
 	_check.call(used and sent == "off" and not _carried(424400) and _actions.pending(424400) == ""
-			and said == [ItemActions.DIDNT_WORK, true] and not g.take_hovered(h_key),
+			and said == [ItemActions.not_done("take"), true] and not g.take_hovered(h_key),
 			"desk tray: H on the item under the crosshair: sent into the off hand; that hand full: the refusal flashes; nothing there: CDDA's prompt (%s %s %s %s)" % [lying, used, sent, said])
 	var esc := InputEventKey.new()
 	esc.physical_keycode = KEY_ESCAPE
