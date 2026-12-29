@@ -129,6 +129,7 @@ func _run() -> void:
 		await _hands_live()
 		await _consume_live()
 		await _off_hand_drag_live()
+		await _both_hands_live()
 		await _tab_strip_live()
 		_classic_live()
 		await _character_live()
@@ -1597,6 +1598,97 @@ func _off_hand_drag_live() -> void:
 	_check((main1 as ItemRef).uid == (main0 as ItemRef).uid if main0 is ItemRef and main1 is ItemRef else main0 == main1,
 			"off hand: the main hand still holds what it held (refused kinds: %s)" % [refused])
 	_main.item_actions.refused.disconnect(on_refused)
+
+
+## Both hands on one weapon (the user's FN SCAR), in the real game: picked up into the main hand, CDDA says the off
+## hand is taken (player.offhand_blocked) and the Tab view's off hand shows that instead of "(empty)"; a hammer
+## dragged onto the off hand is refused with CDDA's reason, not a generic line. Put down: the off hand is free again.
+## A character strong enough to hold the SCAR in one hand gets a sledge hammer (CDDA's ALWAYS_TWOHAND) instead.
+func _both_hands_live() -> void:
+	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing()
+	var acts: ItemActions = _main.item_actions
+	await _until(in_loop, ASK_TIMEOUT_MS, false)
+	if _off_item() != null:
+		await _stow_off()
+	if _main.hud_data.held.get("main") != null or _off_item() != null:
+		_check(false, "both hands: both hands empty first (%s)" % [_main.hud_data.held])
+		return
+	var why: Array = []
+	var on_refused := func(_it: ItemRef, op: String, reason: String) -> void: why.append([op, reason])
+	acts.refused.connect(on_refused)
+	var tried := []
+	var held_t := -1
+	for id: String in ["scar_h", "hammer_sledge"]:
+		var ty := _cp.tables.index_of("itype", id)
+		_cp.item_id.text = id
+		_cp.item_count.value = 1
+		if ty < 0 or await _op(_cp.spawn_item, "Spawn " + id) != "":
+			tried.append("%s: not spawned" % id)
+			continue
+		await _until(func() -> bool: return _lying(ty) != null, OP_TIMEOUT_MS, false)
+		var it := _lying(ty)
+		var wielded := func() -> bool:
+			var m: Variant = _main.hud_data.held.get("main")
+			return m is ItemRef and (m as ItemRef).type == ty and acts.pending((m as ItemRef).uid) == "" and in_loop.call()
+		if it == null or not acts.take(it, "main") or not await _until(wielded, OP_TIMEOUT_MS, false):
+			tried.append("%s: not in the main hand (%s)" % [id, why])
+			continue
+		await _until(func() -> bool: return _main.world.snapshot.player_offhand_blocked != "", OP_TIMEOUT_MS, false)
+		held_t = ty
+		if _main.world.snapshot.player_offhand_blocked != "":
+			break
+		tried.append("%s: held in one hand" % id)
+		await _put_down_main()
+	var blocked: String = _main.world.snapshot.player_offhand_blocked
+	if held_t < 0 or blocked == "":
+		acts.refused.disconnect(on_refused)
+		_check(false, "both hands: CDDA says the off hand is taken by a two-handed weapon (%s)" % [tried])
+		await _put_down_main()
+		return
+	var view: InspectView = _main.inspect
+	view.open()
+	view.rebuild()
+	var off_slot: InspectSlot = view.group_slot("hands", "off")
+	var shown := ""
+	if off_slot != null:
+		for l: Node in off_slot.find_children("Blocked", "Label", true, false):
+			shown = (l as Label).text.strip_edges()
+	view.close()
+	await _shot("both_hands")
+	var hammer := _cp.tables.index_of("itype", "hammer")
+	_cp.item_id.text = "hammer"
+	_cp.item_count.value = 1
+	var spawned := hammer >= 0 and await _op(_cp.spawn_item, "Spawn hammer") == ""
+	why.clear()
+	var drag := await _drag_off(hammer, "nearby") if spawned else "no hammer"
+	await _until(func() -> bool: return not why.is_empty(), OP_TIMEOUT_MS, false)
+	var reason: String = (why[0] as Array)[1] if not why.is_empty() else ""
+	var generic: bool = reason in ItemActions.NOT_DONE_BY_OP.values() or reason == ItemActions.NOT_DONE \
+			or reason == ItemActions.NO_ANSWER
+	acts.refused.disconnect(on_refused)
+	_check(shown == InventoryModel.clean(blocked, InspectView.MAX_STATUS) and drag != "" and not reason.is_empty()
+			and not generic and _off_item() == null,
+			"both hands: a %s in the main hand: CDDA says \"%s\", the Tab view's off hand shows it (\"%s\"); a hammer "
+			% [_cp.tables.def_at("itype", held_t).name, blocked, shown]
+			+ "dragged onto the off hand is refused with CDDA's reason (\"%s\"; %s) %s" % [reason, drag, tried])
+	if spawned:
+		await _until(func() -> bool: return _lying(hammer) != null and in_loop.call(), OP_TIMEOUT_MS, false)
+	await _put_down_main()
+	var free := await _until(func() -> bool: return _main.world.snapshot.player_offhand_blocked == "", OP_TIMEOUT_MS,
+			false)
+	_check(free and _main.hud_data.held.get("main") == null, "both hands: put down, the off hand is free again")
+
+
+## Puts what the main hand holds down on the player's square; true once the main hand is empty and the game idle.
+func _put_down_main() -> bool:
+	var in_loop := func() -> bool: return _main._in_main_loop() and not _main.request_ui.is_showing()
+	await _until(in_loop, ASK_TIMEOUT_MS, false)
+	var m: Variant = _main.hud_data.held.get("main")
+	var sq: Variant = _main.world.snapshot.player_pos if _main.world.snapshot != null else null
+	if m is ItemRef and sq is Vector3i:
+		_main.item_actions.drop(m, sq)
+	return await _until(func() -> bool: return _main.hud_data.held.get("main") == null and in_loop.call(),
+			OP_TIMEOUT_MS, false)
 
 
 ## The Tab view's hands strip and Hold in left / right hand, in the real game: the hands sit above the columns in
