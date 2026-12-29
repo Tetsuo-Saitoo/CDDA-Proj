@@ -30,6 +30,8 @@ var top_pick: OptionButton    # HudSettings.top_up, in TOP_UPS' order
 const TOP_NAMES := ["turns with you", "north up"]   # TOP_UPS' order
 var recentre_check: CheckBox  # HudSettings.recentre
 var cursor_check: CheckBox    # HudSettings.cursor_toggle
+var use_hold_slider: HSlider   # HudSettings.use_hold_ms (lead-combat's hand use)
+var _use_hold_value: Label
 ## Gameplay > Door drag: HudSettings.drag_turns_view as a named choice, DRAG_NAMES[0] = false (the default).
 var drag_view_pick: OptionButton
 const DRAG_NAMES := ["keep the view still", "turn the view with the door"]
@@ -116,6 +118,11 @@ func _controls_rows(settings: HudSettings) -> void:
 	cursor_check = _option_check("Controls", "Cursor key", &"cursor_toggle", settings.cursor_toggle,
 			"In first person the mouse looks around; the cursor key (Keys: View) shows the mouse cursor while you hold "
 			+ "it, or a press shows it and the next press hides it.", CURSOR_NAMES)
+	_use_hold_value = Label.new()
+	use_hold_slider = _slider("Controls", "Hold for an item's uses", Vector2(HudSettings.USE_HOLD_MS), 50.0,
+			settings.use_hold_ms, _use_hold_value, "A click on what a hand holds (not a weapon) does its main use: eat, "
+			+ "drink, read, switch on. Held this long, it lists the item's other uses instead.", 100.0, _on_use_hold)
+	_use_hold_value.text = "%.2f s" % (settings.use_hold_ms / 1000.0)
 
 
 ## Options > View: field of view, the driving view, the top-down view, recentring while driving.
@@ -439,6 +446,19 @@ func _on_compass_opacity(v: float) -> void:
 	hud_changed.emit()
 
 
+func _on_use_hold(v: float) -> void:
+	hud.use_hold_ms = clampi(roundi(v), HudSettings.USE_HOLD_MS.x, HudSettings.USE_HOLD_MS.y)
+	_show_use_hold_value()
+	var err := hud.save_file(hud_path)
+	if err != OK:
+		_status.text = "Hold time not saved: %s" % error_string(err)
+	hud_changed.emit()
+
+
+func _show_use_hold_value() -> void:
+	_use_hold_value.text = "%.2f s" % (hud.use_hold_ms / 1000.0)
+
+
 func _show_compass_value() -> void:
 	_compass_value.text = "%d %%" % roundi(hud.compass_opacity * 100.0)
 
@@ -454,6 +474,8 @@ func _load_values() -> void:
 	top_pick.select(maxi(HudSettings.TOP_UPS.find(hud.top_up), 0))
 	recentre_check.set_pressed_no_signal(hud.recentre)
 	cursor_check.set_pressed_no_signal(hud.cursor_toggle)
+	use_hold_slider.set_value_no_signal(hud.use_hold_ms)
+	_show_use_hold_value()
 	drag_view_pick.select(1 if hud.drag_turns_view else 0)
 	menu_pick.select(clampi(hud.context_menu, 0, HudSettings.MENU_NAMES.size() - 1))
 	fov_slider.set_value_no_signal(hud.fov)

@@ -75,6 +75,9 @@ var cursor := CursorMode.new()    # the flat screen's mouse mode: captured in fi
 var _window_focused := true   # false while the game window has lost focus: the cursor is freed
 var _aim_hold := false   # HandButtons: a gun hand's press sent CDDA's fire, till the game is back idle after it
 var hover_on := false    # this frame, what is under the crosshair may be outlined (GrabController.update)
+var hand_use := HandUse.new()   # click-to-use: a hand button on a held item that isn't a weapon (_hand_use_*)
+var _tip_seen := {}   # "main" / "off" -> [uid, type, key help] its tip was last shown for (_hand_tips; F6 too)
+var hold_ring: HoldRing         # that button held: the ring filling up to its menu of uses
 var _aim_button := HandButtons.AIM_BUTTON   # that press's button: held aims, let go fires
 var _aim_press_ms := 0   # when it was pressed (held HOLD_AIM_MS: the aim steadies)
 var _aim_shot := false   # let go: the shot went (CDDA's aiming again after it is cancelled)
@@ -292,6 +295,9 @@ func _ready() -> void:
 	add_child(aim)
 	request_ui.get_parent().add_child(aim.crosshair)
 	request_ui.get_parent().move_child(aim.crosshair, request_ui.get_index())
+	hold_ring = HoldRing.new()
+	request_ui.get_parent().add_child(hold_ring)
+	request_ui.get_parent().move_child(hold_ring, request_ui.get_index())
 	gun_bubble = GunModeBubble.new()
 	request_ui.get_parent().add_child(gun_bubble)
 	request_ui.get_parent().move_child(gun_bubble, request_ui.get_index())
@@ -306,7 +312,13 @@ func _ready() -> void:
 	item_actions = ItemActions.new()
 	add_child(item_actions)
 	item_actions.refused.connect(func(_it: ItemRef, op: String, why: String) -> void:   # F1: CDDA's no to a fit / take-off
-		if vr == null and op in ["mod_add", "mod_remove"] and not why.is_empty() and not vise_bench.clamped():
+		var click_why := hand_use.shown_refusal(_it, op, why)   # click-to-use: CDDA's reason (dead batteries, ...)
+		if click_why != "":
+			if vr == null:
+				grab.flash(click_why, true)
+			else:
+				vr.use_refused(_it, click_why)   # by the hand holding it
+		elif vr == null and op in ["mod_add", "mod_remove"] and not why.is_empty() and not vise_bench.clamped():
 			grab.flash(why, true))   # (at the vise its panel says it: ViseBench.on_refused)
 	hands = Hands.new(world, item_actions)
 	# car storage: letting go over a cargo space puts the item in; on the flat screen always (no hand opens a lid),
@@ -358,6 +370,7 @@ func _ready() -> void:
 	inspect.character = character_data   # G2: carried weight and volume against the limits, from the sheet
 	inspect.main_on_left = func() -> bool:   # the hands strip's order, Hold in left / right hand
 		return vr.settings["main_hand"] == "left" if vr != null else hud_settings.left_handed()
+	inspect.tip_of = hand_tip   # the hand slot's tooltip: what a click and a hold do
 	vise_bench = ViseBench.new()   # V2: E on a bench vise in reach with the gun wielded: the gun in it, its mods beside
 	vise_bench.actions = item_actions
 	vise_bench.world = world
@@ -847,6 +860,7 @@ func _start_vr() -> void:
 	gaze_fx.gaze = vr.look   # the eyes when tracked (VrRig.look); head gaze or no tracker: the effects stay off
 	aim.gaze = vr.look   # throw where you look: only the tracked eyes count (AimController refuses the head's gaze)
 	vr.gaze_throw_square = aim.gaze_square   # a thrown item or the main trigger's throw goes where the eyes look
+	vr.use_hold_ms = func() -> int: return hud_settings.use_hold_ms   # how long the trigger arms an explosive
 	vr.gaze_throw_request = aim.throw_at_gaze   # the main trigger answers a CDDA throw request there
 	vr.compass.opacity = hud_settings.compass_opacity
 	vr.hud.data = hud_data   # body, needs, warnings, messages inside the off forearm
@@ -1340,6 +1354,8 @@ func _on_live_request(req: Dictionary) -> void:
 		if not (peek as Dictionary).is_empty() and not live.answer(peek):
 			push_warning("live: bridge refused the peek's cancel")
 		return
+	if req.get("timed", false) and live.queued_actions() == 0:
+		hand_use.ask = {}   # back idle with nothing queued: the click's use asked no direction
 	if req.is_empty() or req.get("timed", false):
 		request_ui.clear()   # the main loop: walking keys queue actions
 		return
@@ -1359,6 +1375,12 @@ func _on_live_request(req: Dictionary) -> void:
 		grab.ask = {}
 		request_ui.clear()
 		live.answer(door)
+		return
+	var used := HandUse.answer_for(hand_use.ask, req, Time.get_ticks_msec())
+	hand_use.ask = {}   # one prompt only: a click's use asks at most once for its direction
+	if not used.is_empty():   # a click's use (a crowbar's "Pry where?"): the crosshair's square
+		request_ui.clear()
+		live.answer(used)
 		return
 	if req.get("context", "") == "RAW_KEY":
 		# A raw key read: CDDA's debug message prompt and "press any key" screens (the text is only in
@@ -1502,6 +1524,7 @@ func _live_action(event: InputEvent) -> bool:
 		return false
 	if _in_main_loop():
 		grab.ask = {}   # a key's own action: its prompts are the player's to answer
+		hand_use.ask = {}
 		var sent := _queue_act(act)
 		# E: the object's menu, if any, as a wheel; only once E's own action is on its way (request_ui.note_input
 		# undoes it when another key comes first)
@@ -1553,6 +1576,10 @@ func _hand_button(event: InputEvent) -> bool:
 		if not st.is_empty():
 			use_stair(st)
 		return true
+	if plan[0] == "item":
+		if live != null and not _held_by_pause():
+			_hand_use_press(button, plan[2])
+		return true
 	if live == null or plan[1] == "" or _held_by_pause():
 		return true
 	grab.ask = {}   # the button's own action: its prompts are the player's to answer
@@ -1603,8 +1630,138 @@ func _aim_end(now: int) -> void:
 	_aim_late_until = now + AIM_LATE_MS
 
 
+## Click-to-use (HandUse): a hand button pressed on held `it` (not a weapon). Fewer than two CDDA uses: used now;
+## more: used when let go before HudSettings.use_hold_ms, its menu of uses when held that long (_hand_use_tick).
+## An explosive (IdTables.Def.arm, user 2026-12-28): held that long it arms (its use), let go early it only says
+## "Hold to arm"; armed, the press throws it where the crosshair looks (_throw_held).
+func _hand_use_press(button: StringName, it: ItemRef) -> void:
+	var def: IdTables.Def = world.tables.def_at("itype", it.type) if world.tables != null else null
+	match HandUse.on_press(def.uses if def != null else 0, def.arm if def != null else IdTables.ARM_NONE):
+		"now":
+			_use_held(it, "", button)
+		"throw":
+			_throw_held(it)
+		"arm":
+			hand_use.start(button, it, Time.get_ticks_msec(), true)
+		_:
+			hand_use.start(button, it, Time.get_ticks_msec())
+
+
+## Whether a hand holds `it` now (the HUD's held items, by handle).
+func _held_now(it: ItemRef) -> bool:
+	for h: String in ["main", "off"]:
+		var now_held: Variant = hud_data.held.get(h)
+		if it != null and now_held is ItemRef and (now_held as ItemRef).uid == it.uid:
+			return true
+	return false
+
+
+## An armed explosive's click: CDDA's throw of held `it` at the square the crosshair looks at (GrabController's
+## throw square: what the ray meets, else as far as a throw goes that way). Refusals show CDDA's reason (refused).
+func _throw_held(it: ItemRef) -> void:
+	grab.ask = {}
+	hand_use.ask = {}
+	var cam := get_viewport().get_camera_3d()
+	var sq: Variant = grab.throw_square(cam, _pointer()) if cam != null else null
+	if not sq is Vector3i:
+		grab.flash("Look where to throw it, not at your feet.", true)
+		return
+	if item_actions.throw(it, sq):
+		hand_use.note_sent(it.uid, "throw")   # its refusal shows by the crosshair (shown_refusal)
+	else:
+		grab.flash(HandUse.not_sent(item_actions, live, it, _held_now(it), "throw_item"), true)
+
+
+## Each frame: a hand whose item came or changed (armed, switched on) shows its tip under its row (HandsPanel).
+func _hand_tips() -> void:
+	if hands_panel == null:
+		return
+	for h: String in ["main", "off"]:
+		var it: Variant = hud_data.held.get(h)
+		var key: Array = [(it as ItemRef).uid, (it as ItemRef).type, hud_settings.key_help] if it is ItemRef else []
+		if key == _tip_seen.get(h, []):
+			continue
+		_tip_seen[h] = key
+		hands_panel.show_tip(h, hand_tip(h))
+
+
+## What a click and a hold do with what hand `h` ("main" / "off") holds (HandTip, by the same data the click
+## decides by), "" for none. Key help off (F6) leaves only an explosive's tip.
+func hand_tip(h: String) -> String:
+	var it: Variant = hud_data.held.get(h)
+	if not it is ItemRef or world.tables == null:
+		return ""
+	var r := it as ItemRef
+	var eaten := ItemActions.consumed_type(r, world.snapshot, world.tables)
+	return HandTip.text(world.tables.def_at("itype", r.type), world.tables.def_at("itype", eaten) if eaten >= 0 \
+			else null, hud_settings.key_help)
+
+
+## Each frame: the waiting hand button's ring, and its use (let go) or menu (held long enough). A screen that takes
+## the keys or a lost focus (_aim_cut), or the hand no longer holding the item, ends it with nothing done.
+func _hand_use_tick() -> void:
+	if not hand_use.waiting():
+		hold_ring.hide_hold()
+		return
+	var it := hand_use.item
+	var b := hand_use.button
+	var still := false
+	for h: String in ["main", "off"]:
+		var now_held: Variant = hud_data.held.get(h)
+		still = still or (now_held is ItemRef and (now_held as ItemRef).uid == it.uid)
+	if _aim_cut() or not still or not _fp_active():
+		hand_use.cancel()
+		hold_ring.hide_hold()
+		return
+	var now := Time.get_ticks_msec()
+	var arming := hand_use.arming
+	var r := hand_use.tick(now, Input.is_action_pressed(b), hud_settings.use_hold_ms)
+	if r == "":
+		hold_ring.show_hold(hand_use.held_ms(now), hud_settings.use_hold_ms)
+		return
+	hold_ring.hide_hold()
+	if arming:   # an explosive: a click never arms it
+		if r == "click":
+			grab.flash(HandTip.ARM + ".")
+		else:
+			_use_held(it, "", b)
+		return
+	_use_held(it, "" if r == "click" else "menu", b)
+
+
+## Uses held `it` by CDDA's own use: food and drink by ItemActions.consume (a container's contents too), else
+## ItemActions.use with `method` ("" its main use, whose direction prompt is answered from the crosshair: HandUse;
+## "menu" CDDA's menu of its uses, as a wheel while `button` is down). Refusals show CDDA's reason (refused).
+func _use_held(it: ItemRef, method: String, button: StringName) -> void:
+	grab.ask = {}
+	hand_use.ask = {}
+	var still := false
+	for h: String in ["main", "off"]:
+		var now_held: Variant = hud_data.held.get(h)
+		still = still or (now_held is ItemRef and (now_held as ItemRef).uid == it.uid)
+	if method == "" and ItemActions.consumable(it, world.snapshot, world.tables):
+		if item_actions.consume(it):
+			hand_use.note_sent(it.uid, "consume")   # its refusal shows by the crosshair (shown_refusal)
+		else:
+			grab.flash(HandUse.not_sent(item_actions, live, it, still, "consume_item"), true)
+		return
+	if not item_actions.use(it, method):
+		grab.flash(HandUse.not_sent(item_actions, live, it, still, "use_item"), true)
+		return
+	hand_use.note_sent(it.uid, "use")
+	var now := Time.get_ticks_msec()
+	if method == "":
+		var hit := _cast_screen(_pointer())
+		var step: Vector2i = OCT_STEPS[_octant(Vector2(0, 1))]
+		hand_use.expect_direction(hit["square"] if hit.get("hit", false) else null,
+				world.snapshot.player_pos + Vector3i(step.x, step.y, 0), now)
+	elif vr == null and hud_settings.context_menu != HudSettings.MENU_LIST:
+		request_ui.want_wheel(WHEEL_WAIT_MS, hud_settings.context_menu == HudSettings.MENU_HOLD,
+				func() -> bool: return Input.is_action_pressed(button), button)   # letting go of it picks, as E's
+
+
 ## What a press of hand button `button` does now: [HandButtons.plan's intent, the action to queue ("" for grab and
-## stairs), the square for "use" (the one you face)], by what that hand holds (main or off: HudSettings.hand_for)
+## stairs), the square for "use" (the one you face) or the held ItemRef for "item"], by what that hand holds (main or off: HudSettings.hand_for)
 ## and what is under the crosshair. Only a press that may strike asks AimController (it resets its kept aim).
 func _hand_plan(button: StringName) -> Array:
 	var hand := HudSettings.hand_for("left" if button == HandButtons.LEFT else "right", hud_settings.left_handed())
@@ -1624,7 +1781,13 @@ func _hand_plan(button: StringName) -> Array:
 		strike = HandButtons.click_strike(aim, aim.strike_action(hand, cam, aim.aim_point(cam,
 				get_viewport().get_mouse_position(), captured), captured, world.snapshot.player_pos,
 				OCT_ACTIONS[oct]), hand)
-	var intent := HandButtons.plan(button, HandButtons.kind_of(def), gun, strike != "")
+	var kind := HandButtons.kind_of(def)
+	if kind in ["use", "strike"] and def != null and def.weapon == 0 \
+			and ItemActions.consumable(it, world.snapshot, world.tables):
+		kind = "item"   # food or drink in a container (a bottle of water): drunk, as E's eat does
+	var intent := HandButtons.plan(button, kind, gun, strike != "")
+	if intent == "item":
+		return [intent, "", it]
 	if intent == "strike":
 		return [intent, strike, null]
 	if intent == "use" and world.snapshot != null:
@@ -2923,6 +3086,8 @@ func _process(_delta: float) -> void:
 	if vr == null:
 		_apply_cursor(Input.is_action_just_pressed(&"cursor"))
 		_hand_aim_tick()
+		_hand_use_tick()
+		_hand_tips()
 		_gun_bubble_tick()
 	var typing := request_ui.wants_text_input() or key_menu.visible or inspect.visible \
 			or grab.tray_open() or map_view.visible   # no camera or walking

@@ -46,7 +46,9 @@ const NOT_DONE_BY_OP := {
 ## with its text (or the last message since, or the op's NOT_DONE_BY_OP line). The snapshot can still finish one
 ## early (the item gone), never refuse it; a sip of a bottle doesn't show there. On the live game every other op is
 ## tagged too (a backend with `next_item_tag`, LiveSession), so each refusal carries CDDA's reason.
-const TAGGED_OPS := ["consume", "mod_add", "mod_remove"]
+const TAGGED_OPS := ["consume", "mod_add", "mod_remove", "use"]
+## use: the longest method sent (the bridge's max_use_method_bytes).
+const MAX_USE_METHOD := 64
 const MAX_TAG := 2147483647
 ## Tags from here up: ItemPlacer counts its own from 1 on the same event stream.
 const TAG_BASE := 1 << 30
@@ -231,6 +233,27 @@ func consume(item: ItemRef, part := "") -> bool:
 			[part] if part != "" else [])
 
 
+## Click-to-use (lead-combat): uses `item`, held in the main or off hand, by CDDA's own use (bridge op "use": food
+## eaten, a book read, a tool's use run; its prompts real requests, its time and charges). `method` "": its main use
+## (the first use its data lists); "menu": CDDA's menu of its uses; else one of its use ids (use_method_ok). Backend
+## method use_item(uid, type, tag[, method]) (LiveSession has it); judged by its item_result (TAGGED_OPS): a refusal
+## carries CDDA's reason.
+func use(item: ItemRef, method := "") -> bool:
+	if not _ok_ref(item) or not item.carried or method.length() > MAX_USE_METHOD \
+			or (method != "" and not use_method_ok(method)):
+		return false
+	return _send("use", item, null, Vector2(-1, -1), "use_item", [float(item.uid), float(item.type)],
+			[method] if method != "" else [])
+
+
+## "menu", or a use id: letters, digits, _ and - (as the bridge checks).
+static func use_method_ok(method: String) -> bool:
+	for c in method:
+		if not (c == "_" or c == "-" or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9")):
+			return false
+	return method != ""
+
+
 ## Gun modification by hand: fits the carried gunmod `mod` onto the wielded gun `gun` (bridge op "mod_add": CDDA's
 ## gunmod_add with that very mod, its questions real requests, its time). Backend method mod_add_item(uid, type, gun,
 ## gun_type, tag); judged by its item_result (TAGGED_OPS), or done early once the snapshot lists the mod on the gun.
@@ -278,20 +301,26 @@ static func gun_has_mod(snap: Snapshot, uid: int) -> Variant:
 ## True when carried `item` is something to eat, drink or take (CONSUME_CATEGORIES), or holds one: its contents
 ## are the carried rows under it in `snap` (depth first). A gun, a fuel can or an empty bottle is not.
 static func consumable(item: ItemRef, snap: Snapshot, tables: IdTables) -> bool:
+	return consumed_type(item, snap, tables) >= 0
+
+
+## The itype a consume of `item` eats or drinks (consumable's rule): the item's own when it is food or drugs, else
+## the first such thing carried inside it (a bottle's water); -1 for none. HandTip names it (the click's words).
+static func consumed_type(item: ItemRef, snap: Snapshot, tables: IdTables) -> int:
 	if item == null or tables == null:
-		return false
+		return -1
 	if _eats(item.type, tables):
-		return true
+		return item.type
 	if snap == null:
-		return false
+		return -1
 	var c := snap.carried
 	var inside := {item.uid: true}
 	for i in range(0, c.size() - Snapshot.CARRIED_STRIDE + 1, Snapshot.CARRIED_STRIDE):
 		if inside.has(c[i + 2]) and c[i] != item.uid:
 			inside[c[i]] = true
 			if _eats(int(c[i + 1]), tables):
-				return true
-	return false
+				return int(c[i + 1])
+	return -1
 
 
 static func _eats(t: int, tables: IdTables) -> bool:

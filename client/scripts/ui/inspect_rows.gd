@@ -368,7 +368,6 @@ func _hand_ui(g: Dictionary, side: String) -> InspectSlot:
 		b.name = "Blocked"
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.add_child(b)
-		gs.tooltip_text = blocked
 	elif list.is_empty():
 		v.add_child(_label("   (empty)", DIM))   # in the hand's own slot: a drop on it goes to this hand
 	else:
@@ -390,6 +389,12 @@ func _hand_ui(g: Dictionary, side: String) -> InspectSlot:
 		n.name = "Refused"
 		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.add_child(n)
+	var tip := hand_tip(hand)   # the tooltip: why the hand is taken or refused first, then HandTip's line
+	var lines: Array[String] = []
+	for line: String in [blocked, why, tip]:
+		if line != "":
+			lines.append(line)
+	gs.tooltip_text = "\n".join(lines)
 	_group_slots[_gkey("hands", hand)] = gs
 	return gs
 

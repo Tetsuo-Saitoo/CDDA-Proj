@@ -6,15 +6,23 @@ extends PanelContainer
 ## Live item tiles: a held item with a live state (its `uid` in the snapshot's item_states, `tile_of`) gets an
 ## ItemTileView behind its line: fill (its liquid sloshes as you turn and walk), temperature, spoilage, grime; the
 ## tile's band then shows how full it is and the bar only shows while a fill runs.
+## Hand tips (lead-combat, lead-ui's OK, 2026-12-29): show_tip puts a short line under a hand's row (HandTip: what a
+## click and a hold do), for TIP_MS, then fades it over TIP_FADE_MS and collapses it so the panel shrinks back.
 
 const FILL_ACTIVITY := "ACT_FILL_LIQUID"
 const MAX_NAME := 60
+const TIP_MS := 3000
+const TIP_FADE_MS := 500
+const TIP_CHARS := 40
+const TIP_COLOR := Color(1.0, 1.0, 1.0, 0.8)
 
 const FILL_COLOR := Color(1.0, 0.75, 0.2)     # a fill running
 const LEVEL_COLOR := Color(0.45, 0.7, 1.0)    # just showing how full
 
 ## uid -> ItemTile ({} for none): main gives ItemTile.for_item on the newest snapshot; unset, no tiles.
 var tile_of := Callable()
+## The clock tips run on, ms (tests set a fake one); unset: Time.get_ticks_msec.
+var clock := Callable()
 
 ## per hand: {label: Label, bar: ProgressBar, fill: StyleBoxFlat, box: MarginContainer, tile: ItemTileView or null,
 ## uid: int, shown: the ItemTile drawn}
@@ -26,9 +34,14 @@ var left_handed := false:
 		if v == left_handed:
 			return
 		left_handed = v
+		for l: Label in _tip_labels:   # the tips move with their hands' rows
+			l.visible = false
 		if not _last.is_empty():
 			show_held(_last)
+		tick_tips(_now())
 var _last := {}   # the last get_held() result shown
+var _tips := {}   # "main" / "off" -> {text, at: when shown (clock ms)}
+var _tip_labels: Array[Label] = []   # under the left / right row
 
 
 func _init() -> void:
@@ -60,7 +73,71 @@ func _init() -> void:
 		fill.bg_color = LEVEL_COLOR
 		bar.add_theme_stylebox_override("fill", fill)
 		box.add_child(bar)
+		var tip := Label.new()   # HandTip's line under this hand's row (show_tip)
+		tip.name = "Tip%d" % i
+		tip.visible = false
+		tip.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		tip.add_theme_font_size_override("font_size", 13)
+		tip.add_theme_color_override("font_color", TIP_COLOR)
+		tip.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
+		tip.add_theme_constant_override("outline_size", 1)
+		box.add_child(tip)
+		_tip_labels.append(tip)
 		_rows.append({"label": label, "bar": bar, "fill": fill, "box": line, "tile": null, "uid": 0, "shown": {}})
+
+
+func _process(_delta: float) -> void:
+	if not _tips.is_empty():
+		tick_tips(_now())
+
+
+func _now() -> int:
+	var v: Variant = clock.call() if clock.is_valid() else Time.get_ticks_msec()
+	return v if v is int else Time.get_ticks_msec()
+
+
+## Shows `text` (HandTip.text; fork words, cleaned here: one line, TIP_CHARS) under `hand`'s row ("main" or "off"),
+## restarting a tip already there; "" hides that hand's tip at once.
+func show_tip(hand: String, text: String) -> void:
+	if hand != "main" and hand != "off":
+		return
+	var clean := InventoryModel.clean(text, TIP_CHARS)
+	if clean.is_empty():
+		_tips.erase(hand)
+	else:
+		_tips[hand] = {"text": clean, "at": _now()}
+	tick_tips(_now())
+
+
+## The tip shown under `hand` now, "" when none (tests).
+func tip_text(hand: String) -> String:
+	var l := _tip_label(hand)
+	return l.text if l != null and l.visible else ""
+
+
+func _tip_label(hand: String) -> Label:
+	if _tip_labels.size() < 2:
+		return null
+	var main_row := 0 if left_handed else 1   # show_held's order: the main hand's row is Right unless left-handed
+	return _tip_labels[main_row if hand == "main" else 1 - main_row]
+
+
+## Each frame while a tip shows: TIP_MS whole, then fading over TIP_FADE_MS, then gone (the row collapses).
+func tick_tips(now: int) -> void:
+	for hand: String in ["main", "off"]:
+		var l := _tip_label(hand)
+		if l == null:
+			continue
+		var t: Dictionary = _tips.get(hand, {})
+		var age := now - int(t.get("at", 0)) if not t.is_empty() else TIP_MS + TIP_FADE_MS
+		if age >= TIP_MS + TIP_FADE_MS:
+			_tips.erase(hand)
+			l.visible = false
+			l.text = ""
+			continue
+		l.text = t["text"]
+		l.visible = true
+		l.modulate.a = 1.0 if age < TIP_MS else 1.0 - float(age - TIP_MS) / TIP_FADE_MS
 
 
 ## One get_held() result: {seq, turn, main: {}, off: {}, activity}. A hand is {} when empty.

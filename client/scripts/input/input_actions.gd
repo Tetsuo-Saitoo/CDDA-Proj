@@ -79,7 +79,7 @@ const ACTIONS := [
 	[&"hand_off", "Act", "strike with the left hand (the off hand, unless left-handed in Options)", ["1"]],
 	[&"hand_main", "Act", "strike with the right hand (the main hand, unless left-handed in Options)", ["2"]],
 	# HandButtons: the mouse buttons as hands in first person and over the shoulder; click and look keep them elsewhere
-	[&"hand_left", "Act", "first person: the left hand: a weapon strikes a creature, an empty hand punches one or, held, grabs a door or carries an item, a tool or container examines what you face (CDDA's own menu); never smashes; a gun in that hand: click fires, hold aims, let go fires", ["mouse:1"]],
+	[&"hand_left", "Act", "first person: the left hand: a weapon strikes a creature, an empty hand punches one or, held, grabs a door or carries an item, anything else is used (eaten, drunk, read, switched on; held, its list of uses), a tool or container with no use examines what you face (CDDA's own menu); never smashes; a gun in that hand: click fires, hold aims, let go fires", ["mouse:1"]],
 	[&"hand_right", "Act", "first person: the right hand, as the left; a gun in that hand: click fires, hold aims, let go fires (both held: both guns aim)", ["mouse:2"]],
 	[&"gun_mode_next", "Act", "aiming with a gun's button held: highlight its next fire mode", ["mouse:5"]],
 	[&"gun_mode_prev", "Act", "aiming with a gun's button held: highlight its previous fire mode", ["mouse:4"]],

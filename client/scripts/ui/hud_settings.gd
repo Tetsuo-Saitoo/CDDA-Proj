@@ -109,6 +109,12 @@ var cursor_toggle := false
 ## Files saved before then always wrote it (true by the old default): it counts only beside drag_view_v = DRAG_VIEW_V.
 var drag_turns_view := false
 const DRAG_VIEW_V := 2
+## A hand button held on a held non-weapon item this long (ms) lists that item's CDDA uses instead of doing its
+## main one (main.gd's hand use; the user, 2026-12-21). Saved as [controls] use_hold_ms; anything but a whole
+## number leaves USE_HOLD_DEFAULT, a number out of range is clamped to USE_HOLD_MS.
+const USE_HOLD_MS := Vector2i(300, 1500)
+const USE_HOLD_DEFAULT := 450
+var use_hold_ms := USE_HOLD_DEFAULT
 ## G7: the game's loudness, 0 (silent) .. 1 (as made), on the Master bus where every sound plays. Saved as [sound]
 ## volume, clamped like the other numbers.
 const VOLUMES := Vector2(0.0, 1.0)
@@ -277,6 +283,8 @@ func load_file(path := FILE) -> String:
 	var dt: Variant = cfg.get_value("controls", "drag_turns_view", false)
 	var dvv: Variant = cfg.get_value("controls", "drag_view_v", 0)
 	drag_turns_view = dt if dt is bool and dvv is int and dvv == DRAG_VIEW_V else false
+	var uh: Variant = cfg.get_value("controls", "use_hold_ms", USE_HOLD_DEFAULT)
+	use_hold_ms = clampi(uh, USE_HOLD_MS.x, USE_HOLD_MS.y) if uh is int else USE_HOLD_DEFAULT
 	volume = clamp_to(cfg.get_value("sound", "volume", 1.0), VOLUMES, 1.0)
 	ambience_volume = clamp_to(cfg.get_value("sound", "ambience", 1.0), VOLUMES, 1.0)
 	eyes.clear()
@@ -325,6 +333,7 @@ func save_file(path := FILE) -> Error:
 	cfg.set_value("controls", "cursor_toggle", cursor_toggle == true)
 	cfg.set_value("controls", "drag_turns_view", drag_turns_view == true)
 	cfg.set_value("controls", "drag_view_v", DRAG_VIEW_V)
+	cfg.set_value("controls", "use_hold_ms", clampi(use_hold_ms, USE_HOLD_MS.x, USE_HOLD_MS.y))
 	cfg.set_value("sound", "volume", snappedf(clamp_to(volume, VOLUMES, 1.0), 0.01))
 	cfg.set_value("sound", "ambience", snappedf(clamp_to(ambience_volume, VOLUMES, 1.0), 0.01))
 	for id: String in EYE_FEATURES:

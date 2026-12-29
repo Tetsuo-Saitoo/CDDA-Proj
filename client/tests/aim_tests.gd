@@ -121,6 +121,10 @@ func run(root: Node, check: Callable, data: Variant, tables: IdTables) -> void:
 	_test_explosions(root, world, tables, me)
 	_test_offhand_gun(root, aim, tables)
 	_test_held_aim(aim, ui, cam, me)
+	_test_use_hold(root)
+	_test_click_use()
+	_test_vr_click_use(root, world, tables)
+	_test_hand_tip(root, world)
 	aim.crosshair.free()
 	for n: Node in [cam, aim, ui, world]:
 		n.free()
@@ -1991,6 +1995,487 @@ func _test_held_aim(aim: AimController, ui: RequestUI, cam: Camera3D, me: Vector
 			% [up, steps, after])
 
 
+## A hand button held on a held non-weapon item lists its CDDA uses after HudSettings.use_hold_ms ([controls]
+## use_hold_ms: a whole number clamped to 300..1500, anything else the default 450), set on the Options page's
+## Controls row; the HoldRing at the crosshair shows the hold after its first SHOW_MS and fills to the hold time.
+## Click-to-use (user, 2026-12-21): a hand button on a held item that isn't a weapon does CDDA's own use of it.
+## The id tables' weapon / main_use / uses (bad values fail the tables); HandButtons "item" (wins over a creature in
+## reach, never over a wielded gun's button; a weapon keeps its click); HandUse's click-or-hold timing and the
+## direction it answers; ItemActions.use / LiveSession.use_item (a tagged op, its method checked, CDDA's refusal).
+func _test_click_use() -> void:
+	var base := {"generation": 3, "ter": [{"id": "t_null"}], "furn": [{"id": "f_null"}], "trap": [], "field": [],
+			"itype": [{"id": ""}, {"id": "lamp_x", "category": "tools", "main_use": 3, "uses": 1},
+				{"id": "bar_x", "category": "tools", "weapon": 1, "main_use": 3, "uses": 1},
+				{"id": "apple_x", "category": "food", "main_use": 1}, {"id": "book_x", "category": "books", "main_use": 2},
+				{"id": "phone_x", "category": "tools", "main_use": 3, "uses": 5},
+				{"id": "gun_x", "gun": "pistol", "weapon": 1, "main_use": 3, "uses": 2},
+				{"id": "knife_x", "category": "weapons", "weapon": 1}, {"id": "rock_x", "category": "spare_parts"},
+				{"id": "can_x", "category": "container"},
+				{"id": "grenade_x", "category": "weapons", "main_use": 3, "uses": 1},
+				{"id": "bandage_x", "category": "drugs", "main_use": 3, "uses": 1, "heal": 5}]}
+	var t := IdTables.from_data(base)
+	var got := {}
+	for id: String in ["lamp_x", "bar_x", "apple_x", "book_x", "phone_x", "gun_x", "knife_x", "rock_x", "can_x",
+			"grenade_x", "bandage_x"]:
+		var d: IdTables.Def = t.def_named("itype", id) if t.is_valid() else null
+		got[id] = [d.weapon, d.main_use, d.uses, HandButtons.kind_of(d)] if d != null else null
+	var want := {"lamp_x": [0, 3, 1, "item"], "bar_x": [1, 3, 1, "use"], "apple_x": [0, 1, 0, "item"],
+			"book_x": [0, 2, 0, "item"], "phone_x": [0, 3, 5, "item"], "gun_x": [1, 3, 2, "gun"],
+			"knife_x": [1, 0, 0, "strike"], "rock_x": [0, 0, 0, "strike"], "can_x": [0, 0, 0, "use"],
+			"grenade_x": [0, 3, 1, "strike"], "bandage_x": [0, 3, 1, "item"]}
+	_check.call(got == want and HandButtons.kind_of(null) == "empty",
+			"click use: weapon / main use / uses read; a non-weapon with a use is \"item\", weapons (a grenade too) keep theirs (%s)"
+			% [got])
+	var let_in := []
+	for r: Dictionary in [{"weapon": 2}, {"weapon": -1}, {"weapon": "1"}, {"weapon": true}, {"main_use": 4},
+			{"main_use": -1}, {"main_use": 1.5}, {"main_use": [3]}, {"uses": IdTables.MAX_USES + 1}, {"uses": -1},
+			{"uses": NAN}, {"uses": "2"}, {"uses": {}}]:
+		var d: Dictionary = base.duplicate(true)
+		var row := {"id": "bad_x"}
+		row.merge(r)
+		d["itype"].append(row)
+		if IdTables.from_data(d).is_valid():
+			let_in.append(r)
+	_check.call(let_in.is_empty(), "click use: a bad weapon, main_use or uses fails the id tables (%s)" % [let_in])
+	var L := HandButtons.LEFT
+	var R := HandButtons.RIGHT
+	var plans := [HandButtons.plan(L, "item", false, false), HandButtons.plan(L, "item", false, true),
+			HandButtons.plan(R, "item", true, true), HandButtons.plan(L, "item", true, true),
+			HandButtons.plan(L, "use", false, true), HandButtons.plan(L, "strike", false, true)]
+	_check.call(plans == ["item", "item", "aim", "item", "strike", "strike"],
+			"click use: an item's button uses it, a creature in reach or not; the gun's button aims; weapons strike (%s)"
+			% [plans])
+
+	# HandUse: fewer than two uses now; else let go before the hold uses it, held that long lists its uses.
+	var hu := HandUse.new()
+	var presses := [HandUse.on_press(0), HandUse.on_press(1), HandUse.on_press(2), HandUse.on_press(5)]
+	var it := ItemRef.on_player(41, 1, 0, -1, Snapshot.CARRIED_WIELDED, Vector3i.ZERO)
+	hu.start(L, it, 1000)
+	var steps := [hu.tick(1100, true, 450), hu.held_ms(1100), hu.tick(1200, false, 450), hu.waiting(), hu.tick(1300, false, 450)]
+	hu.start(R, it, 2000)
+	steps.append_array([hu.tick(2449, true, 450), hu.tick(2450, true, 450), hu.waiting(), hu.held_ms(2500)])
+	hu.start(R, it, 3000)
+	hu.cancel()
+	steps.append_array([hu.waiting(), hu.tick(3100, false, 450)])
+	var lamp_d: IdTables.Def = t.def_named("itype", "lamp_x") if t.is_valid() else null
+	var vr := [HandUse.vr_uses(lamp_d, it), HandUse.vr_uses(lamp_d, ItemRef.on_square(45, 1, Vector3i.ZERO)),
+			HandUse.vr_uses(lamp_d, null), HandUse.vr_uses(null, it)]
+	for id: String in ["bar_x", "apple_x", "book_x", "knife_x", "rock_x", "grenade_x", "bandage_x"]:
+		vr.append(HandUse.vr_uses(t.def_named("itype", id) if t.is_valid() else null, it))
+	_check.call(vr == [true, false, false, false, false, false, false, false, false, false, false],
+			"click use: VR's trigger uses a carried non-weapon with a use action only, not food, books, first aid, grenades or weapons (%s)"
+			% [vr])
+	_check.call(presses == ["now", "now", "wait", "wait"]
+			and steps == ["", 100, "click", false, "", "", "menu", false, 0, false, ""],
+			"click use: one use at once; more: a click uses it, a hold of use_hold_ms lists them, cancel drops it (%s)"
+			% [steps])
+	# The direction a click's use asks for: the crosshair's square if next to the player, else the one faced.
+	var o := Vector3i(10, 10, 0)
+	var req := {"kind": "direction", "id": 5, "origin": o}
+	hu.expect_direction(Vector3i(11, 9, 0), Vector3i(10, 11, 0), 1000)
+	var near := HandUse.answer_for(hu.ask, req, 1500)
+	hu.expect_direction(Vector3i(14, 10, 0), Vector3i(10, 11, 0), 1000)
+	var far := HandUse.answer_for(hu.ask, req, 1500)
+	hu.expect_direction(null, Vector3i(10, 11, 0), 1000)
+	var none_hit := HandUse.answer_for(hu.ask, req, 1500)
+	var odd := [HandUse.answer_for(hu.ask, req, 1000 + HandUse.ASK_MS + 1), HandUse.answer_for({}, req, 1500),
+			HandUse.answer_for(hu.ask, {"kind": "menu", "id": 5, "origin": o}, 1500),
+			HandUse.answer_for(hu.ask, {"kind": "direction", "id": "5", "origin": o}, 1500),
+			HandUse.answer_for(hu.ask, {"kind": "direction", "id": 5}, 1500),
+			HandUse.answer_for({"square": o, "facing": o, "until": 9999}, req, 1500),
+			HandUse.answer_for({"square": Vector3i(11, 10, 1), "facing": Vector3i(9, 9, 1), "until": 9999}, req, 1500),
+			HandUse.answer_for({"square": Vector3i(11, 10, 0), "until": "9999"}, req, 1500)]
+	_check.call(near == {"id": 5, "pos": Vector3i(1, -1, 0)} and far == {"id": 5, "pos": Vector3i(0, 1, 0)}
+			and none_hit == far and odd == [{}, {}, {}, {}, {}, {}, {}, {}],
+			"click use: its direction prompt gets the crosshair's square, else the faced one; nothing else (%s %s %s)"
+			% [near, far, odd])
+
+	# ItemActions.use: a tagged op with its method after the tag; a bad method or a lying item refused here.
+	var a := ItemActions.new()
+	var b := UseBackend.new()
+	a.backend = b
+	var seen: Array = []
+	a.refused.connect(func(r: ItemRef, op: String, why: String) -> void: seen.append([r.uid, op, why]))
+	var sent := a.use(it) and a.use(ItemRef.on_player(42, 2, 0, -1, Snapshot.CARRIED_OFFHAND, Vector3i.ZERO), "menu") \
+			and a.use(ItemRef.on_player(43, 2, 0, -1, 0, Vector3i.ZERO), "HEAT_FOOD-2")
+	var refused := not a.use(ItemRef.on_player(44, 2, 0, -1, 0, Vector3i.ZERO), "a b") \
+			and not a.use(ItemRef.on_player(44, 2, 0, -1, 0, Vector3i.ZERO), "x".repeat(ItemActions.MAX_USE_METHOD + 1)) \
+			and not a.use(ItemRef.on_player(44, 2, 0, -1, 0, Vector3i.ZERO), "menu\n") \
+			and not a.use(ItemRef.on_square(45, 2, Vector3i(3, 4, 0))) and not a.use(it) and b.calls.size() == 3
+	var t0 := ItemActions.TAG_BASE
+	var calls_ok := b.calls == [[41.0, 1.0, t0], [42.0, 2.0, t0 + 1, "menu"], [43.0, 2.0, t0 + 2, "HEAT_FOOD-2"]]
+	a.on_events([{"kind": "item_result", "detail": t0, "amount": 0, "text": "The flashlight's batteries are dead."}])
+	var why_ok := seen == [[41, "use", "The flashlight's batteries are dead."]] and a.pending(41) == ""
+	# Not sent at all (ItemActions said no before the game saw it): the exact cause (lead-ui's rule), never a vague
+	# line. 42 and 43 still wait for their answers here.
+	var no_sim := NoSimBackend.new()
+	var p42 := ItemRef.on_player(42, 2, 0, -1, 0, Vector3i.ZERO)
+	var p46 := ItemRef.on_player(46, 2, 0, -1, 0, Vector3i.ZERO)
+	var whys := [HandUse.not_sent(a, null, p46, true, "use_item"), HandUse.not_sent(a, no_sim, p46, true, "use_item"),
+			HandUse.not_sent(a, b, p46, false, "use_item"), HandUse.not_sent(a, b, p42, true, "use_item"),
+			HandUse.not_sent(a, b, p46, true, "fly_item"), HandUse.not_sent(a, b, p46, true, "use_item")]
+	b.queued = HandUse.QUEUE_MAX
+	whys.append(HandUse.not_sent(a, b, p46, true, "use_item"))
+	b.queued = 0
+	for u in range(100, 100 + ItemActions.MAX_PENDING):
+		a.use(ItemRef.on_player(u, 2, 0, -1, 0, Vector3i.ZERO))
+	whys.append(HandUse.not_sent(a, b, p46, true, "use_item"))
+	_check.call(whys == ["No game is running.", "No game is running.", "That isn't in your hand any more.",
+			"Still busy with that item. Try again in a moment.", "This game can't do that yet.", "That item is gone.",
+			"The game still has %d actions to do. Try again in a moment." % HandUse.QUEUE_MAX,
+			"Still waiting on %d earlier actions. Try again in a moment." % ItemActions.MAX_PENDING],
+			"click use: a use that didn't go out says exactly why: no game, not in hand, busy, can't, queue, waiting, gone (%s)"
+			% [whys])
+	a.free()
+	# Shown by the crosshair: every refused "use", and a "consume" only when a click sent it (once); kept to MAX_SENT.
+	var hu2 := HandUse.new()
+	var r41 := ItemRef.on_player(41, 1, 0, -1, 0, Vector3i.ZERO)
+	hu2.note_sent(41, "consume")
+	var shown := [hu2.shown_refusal(r41, "consume", "You're full."), hu2.shown_refusal(r41, "consume", "again"),
+			hu2.shown_refusal(r41, "use", "dead"), hu2.shown_refusal(r41, "use", ""), hu2.shown_refusal(null, "consume", "x"),
+			hu2.shown_refusal(r41, "mod_add", "x")]
+	for u in range(1, 12):
+		hu2.note_sent(u, "consume")
+	var capped := hu2.sent.size() == HandUse.MAX_SENT and not hu2.sent.has(1) and hu2.sent.has(11)
+	# End to end: ItemActions' refusal of a clicked consume reaches the flash, one the click didn't send doesn't.
+	var a2 := ItemActions.new()
+	var b2 := UseBackend.new()
+	a2.backend = b2
+	var hu3 := HandUse.new()
+	var flashed: Array = []
+	a2.refused.connect(func(r: ItemRef, op: String, why: String) -> void:
+		var w := hu3.shown_refusal(r, op, why)
+		if w != "":
+			flashed.append(w))
+	var clicked_sent := a2.consume(ItemRef.on_player(47, 3, 0, -1, Snapshot.CARRIED_WIELDED, Vector3i.ZERO))
+	hu3.note_sent(47, "consume")
+	var t47: int = b2.calls[-1][2] if not b2.calls.is_empty() else -1
+	var keyed_sent := a2.consume(ItemRef.on_player(48, 3, 0, -1, 0, Vector3i.ZERO))
+	var t48: int = b2.calls[-1][2] if b2.calls.size() > 1 else -1
+	a2.on_events([{"kind": "item_result", "detail": t47, "amount": 0, "text": "You're full."},
+			{"kind": "item_result", "detail": t48, "amount": 0, "text": "You can't eat that."}])
+	a2.free()
+	_check.call(shown == ["You're full.", "", "dead", "", "", ""] and capped and clicked_sent and keyed_sent
+			and flashed == ["You're full."],
+			"click use: a refused use, and a refused eat or drink a click sent, show CDDA's reason; others not (%s %s)"
+			% [shown, flashed])
+	var ls := LiveSession.new()
+	var sim := UseSim.new()
+	ls._sim = sim
+	var live_sent := ls.use_item(41.0, 1.0, 7) and ls.use_item(41.0, 1.0, 8, "menu") and ls.use_item(41.0, 1.0, 0, "CROWBAR")
+	var live_refused := not ls.use_item(41.0, 1.0, 7, "a b") and not ls.use_item(41.0, 1.0, 7, "<b>") \
+			and not ls.use_item(41.0, 1.0, 7, "x".repeat(LiveSession.MAX_USE_METHOD + 1)) \
+			and not ls.use_item(0.0, 1.0, 7) and not ls.use_item(41.0, 1.0, -1) and sim.sent.size() == 3
+	ls.free()
+	_check.call(sent and refused and calls_ok and why_ok and live_sent and live_refused
+			and sim.sent == [{"op": "use", "item": 41, "type": 1, "tag": 7},
+				{"op": "use", "item": 41, "type": 1, "tag": 8, "method": "menu"},
+				{"op": "use", "item": 41, "type": 1, "method": "CROWBAR"}],
+			"click use: ItemActions.use / LiveSession.use_item send a tagged use, method only when set, refuse bad ones; CDDA's reason (%s %s %s)"
+			% [b.calls, seen, sim.sent])
+
+
+## VR click-to-use (lead-vr, 2026-12-28) through a real VrRig's press(): the main hand's trigger with a flashlight
+## and nothing else to do sends its use; a grenade (its use arms it) and bandages (first aid keeps VrAid's gesture)
+## send nothing; CDDA's refusal shows by the hand that holds the item (the off hand's lamp: by the off hand). The
+## mock tables don't send the new fields: they are set on those three Defs for this test and put back.
+func _test_vr_click_use(root: Node, world: WorldView, tables: IdTables) -> void:
+	var saved := {}
+	var fields := {"flashlight": [0, 3, 1, 0, 0], "grenade": [0, 3, 1, 0, 1], "bandages": [0, 3, 1, 5, 0]}
+	for id: String in fields:
+		var d: IdTables.Def = tables.def_named("itype", id)
+		if d == null:
+			_check.call(false, "vr click use: the mock tables have %s" % id)
+			return
+		saved[id] = [d.weapon, d.main_use, d.uses, d.heal, d.arm]
+		d.weapon = fields[id][0]
+		d.main_use = fields[id][1]
+		d.uses = fields[id][2]
+		d.heal = fields[id][3]
+		d.arm = fields[id][4]
+	var acts := ItemActions.new()
+	root.add_child(acts)
+	var b := UseBackend.new()
+	acts.backend = b
+	var hs := Hands.new(world, acts)
+	root.add_child(hs)
+	var rig := VrRig.new(world, {"blink": false, "hands": "boxes"})
+	rig.hands = hs
+	root.add_child(rig)
+	var main_i := 0 if rig.main_ctrl() == rig.left else 1
+	var off_i := 1 - main_i
+	var ref := func(uid: int, id: String) -> ItemRef:
+		return ItemRef.on_player(uid, tables.index_of("itype", id), 0, -1, Snapshot.CARRIED_WIELDED, Vector3i.ZERO)
+	var sent := []
+	for pair: Array in [[61, "flashlight"], [62, "grenade"], [63, "bandages"]]:
+		hs.hand(VrRig.HAND_IDS[main_i]).held = {"kind": "item", "item": ref.call(pair[0], pair[1])}
+		var n := b.calls.size()
+		rig.press(rig.main_ctrl(), "trigger_click")
+		sent.append(b.calls.size() - n)
+	var lamp_call: Array = b.calls[0] if not b.calls.is_empty() else []
+	# The grenade (arms): a trigger that only taps never arms it, by the hand a note says so; held use_hold_ms it arms.
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var n0 := b.calls.size()
+	var grenade: ItemRef = ref.call(62, "grenade")
+	hs.hand(VrRig.HAND_IDS[main_i]).held = {"kind": "item", "item": grenade}
+	rig.use_hold_ms = func() -> int: return 500
+	var t0 := Time.get_ticks_msec()
+	rig.press(rig.main_ctrl(), "trigger_click")
+	rig.arm_tick(t0 + 100)
+	var waits := b.calls.size() == n0 and rig.arm_holds[main_i].waiting()
+	rig.release(rig.main_ctrl(), "trigger_click")
+	rig.arm_tick(t0 + 200)
+	var tap_note: Label3D = rig.notes[main_i]
+	var tapped := b.calls.size() == n0 and tap_note != null and tap_note.text == "Hold the trigger to arm it."
+	var t1 := Time.get_ticks_msec()
+	rig.press(rig.main_ctrl(), "trigger_click")
+	rig.arm_tick(t1 + 600)
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var armed_call: Array = b.calls[-1] if b.calls.size() == n0 + 1 else []
+	var armed: bool = armed_call.size() == 3 and armed_call[0] == 62.0
+	# Driving (lead-vr): a driver's trigger is the throttle, so a grenade in the hand never arms, also when driving
+	# starts mid-hold.
+	var snap := world.snapshot
+	var drove := [snap.player_driving, snap.player_vehicle]
+	var n1 := b.calls.size()
+	snap.player_driving = true
+	snap.player_vehicle = 7
+	var t2 := Time.get_ticks_msec()
+	rig.press(rig.main_ctrl(), "trigger_click")
+	rig.arm_tick(t2 + 600)
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var drive_note: Label3D = rig.notes[main_i]
+	var in_car := b.calls.size() == n1 and drive_note != null and drive_note.text == "Not while you drive." \
+			and not rig.arm_holds[main_i].waiting()
+	snap.player_driving = false
+	var t3 := Time.get_ticks_msec()
+	rig.press(rig.main_ctrl(), "trigger_click")
+	snap.player_driving = true
+	rig.arm_tick(t3 + 600)
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var mid_hold := b.calls.size() == n1 and not rig.arm_holds[main_i].waiting()
+	snap.player_driving = drove[0]
+	snap.player_vehicle = drove[1]
+	# Eye tracking: a look doesn't throw an unarmed grenade (its trigger held arms it); a flashlight is still thrown.
+	var gz: Vector3i = snap.player_pos + Vector3i(3, 0, 0)
+	rig.gaze_throw_square = func() -> Variant: return gz
+	var n2 := b.calls.size()
+	rig.press(rig.main_ctrl(), "trigger_click")
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var not_thrown := b.calls.size() == n2 and rig.arm_holds[main_i].waiting()
+	rig.arm_holds[main_i].cancel()
+	hs.hand(VrRig.HAND_IDS[main_i]).held = {"kind": "item", "item": ref.call(66, "flashlight")}
+	rig.press(rig.main_ctrl(), "trigger_click")
+	rig.release(rig.main_ctrl(), "trigger_click")
+	var lamp_thrown: bool = b.calls.size() == n2 + 1 and b.calls[-1][0] == "throw" and b.calls[-1][1] == 66.0
+	rig.gaze_throw_square = Callable()
+	# A pointed stair wins over the held item's use (the main hand's trigger takes the stairs first).
+	var stair := Vector3i(228, 428, 0)
+	var ctrl := rig.main_ctrl()
+	ctrl.global_position = world.coords.ms_center_to_world(stair + Vector3i(-3, 0, 0)) + Vector3(0, 1.6, 0)
+	ctrl.look_at(world.coords.ms_center_to_world(stair) + Vector3(0, 1.2, 0))
+	rig.z = 0
+	rig.live_stairs = true
+	var stairs_used := []
+	rig.stair_used.connect(func(st: Dictionary) -> void: stairs_used.append(st))
+	hs.hand(VrRig.HAND_IDS[main_i]).held = {"kind": "item", "item": ref.call(67, "flashlight")}
+	var n3 := b.calls.size()
+	rig.press(ctrl, "trigger_click")
+	rig.release(ctrl, "trigger_click")
+	var stair_wins := stairs_used.size() == 1 and b.calls.size() == n3
+	hs.hand(VrRig.HAND_IDS[main_i]).held = {}
+	var lamp: ItemRef = ref.call(65, "flashlight")
+	hs.hand(VrRig.HAND_IDS[off_i]).held = {"kind": "item", "item": lamp}
+	var buzz := rig.buzzes[off_i]
+	var main_buzz := rig.buzzes[main_i]
+	rig.use_refused(lamp, "Your flashlight (off) has 0 charges, but needs 1.")
+	var note: Label3D = rig.notes[off_i]
+	var by_off := note != null and note.visible and note.text == "Your flashlight (off) has 0 charges, but needs 1." \
+			and rig.buzzes[off_i] == buzz + 1 and rig.buzzes[main_i] == main_buzz
+	hs.hand(VrRig.HAND_IDS[off_i]).held = {}
+	for id: String in saved:
+		var d: IdTables.Def = tables.def_named("itype", id)
+		d.weapon = saved[id][0]
+		d.main_use = saved[id][1]
+		d.uses = saved[id][2]
+		d.heal = saved[id][3]
+		d.arm = saved[id][4]
+	rig.free()
+	hs.free()
+	acts.free()
+	_check.call(sent == [1, 0, 0] and lamp_call.size() == 3 and lamp_call[0] == 61.0 and by_off,
+			"vr click use: the trigger uses a held flashlight (CDDA's use_item); a grenade or bandages send nothing; a refusal shows by the hand holding it (%s %s %s)"
+			% [sent, lamp_call, by_off])
+	_check.call(waits and tapped and armed,
+			"vr arm: a trigger press or tap on a grenade never arms it (the hand says to hold); held use_hold_ms it arms (%s %s %s)"
+			% [waits, tapped, armed_call])
+	_check.call(in_car and mid_hold and not_thrown and lamp_thrown and stair_wins,
+			"vr arm: never while driving (also mid-hold); a look doesn't throw an unarmed grenade, a flashlight it does; a pointed stair wins over a use (%s %s %s %s %s)"
+			% [in_car, mid_hold, not_thrown, lamp_thrown, stair_wins])
+
+
+## Explosives and the hand tip (user, 2026-12-28): the id tables' arm and use_name (junk fails them); an explosive's
+## press waits for a hold (a click never arms it), an armed one throws; the tip says what the click and hold do in
+## CDDA's words (food, a light, an unarmed and an armed explosive; a weapon none; key help off: only explosives);
+## HandsPanel shows it under the hand's row for 3 s, fades, collapses; the Tab strip's hand slot carries it.
+func _test_hand_tip(root: Node, world: WorldView) -> void:
+	var rows := [{"id": ""}, {"id": "apple_t", "category": "food", "main_use": 1, "use_name": "eat"},
+			{"id": "pill_t", "category": "drugs", "main_use": 1, "uses": 2, "use_name": "take"},
+			{"id": "lamp_t", "category": "tools", "main_use": 3, "uses": 1, "use_name": "Turn on"},
+			{"id": "pin_t", "category": "weapons", "main_use": 3, "uses": 1, "arm": 1, "use_name": "Pull pin"},
+			{"id": "live_t", "category": "weapons", "main_use": 3, "uses": 1, "arm": 2, "use_name": "Pull pin"},
+			{"id": "knife_t", "category": "weapons", "weapon": 1, "main_use": 3, "uses": 1, "use_name": "Cut up"},
+			{"id": "bottle_t", "category": "container"}, {"id": "water_t", "category": "food", "main_use": 1, "use_name": "drink"},
+			{"id": "odd_t", "category": "tools", "main_use": 3, "uses": 2, "use_name": "<color_red>ZAP</color>\u0007"}]
+	var base := {"generation": 3, "ter": [{"id": "t_null"}], "furn": [{"id": "f_null"}], "trap": [], "field": [], "itype": rows}
+	var t := IdTables.from_data(base)
+	var d := func(id: String) -> IdTables.Def: return t.def_named("itype", id) if t.is_valid() else null
+	var parsed: bool = t.is_valid() and d.call("pin_t").arm == IdTables.ARM_ARMS and d.call("live_t").arm == IdTables.ARM_LIVE \
+			and d.call("lamp_t").arm == IdTables.ARM_NONE and d.call("lamp_t").use_name == "Turn on"
+	var junk_ok := []
+	for bad: Dictionary in [{"arm": 3}, {"arm": -1}, {"arm": 1.5}, {"arm": "1"}, {"use_name": "x".repeat(25)},
+			{"use_name": 5}, {"use_name": ["eat"]}]:
+		var r: Dictionary = {"id": "bad_t", "category": "tools"}
+		r.merge(bad)
+		var b2 := base.duplicate(true)
+		(b2["itype"] as Array).append(r)
+		junk_ok.append(IdTables.from_data(b2).is_valid())
+	_check.call(parsed and junk_ok == [false, false, false, false, false, false, false],
+			"explosives: the id tables read arm and use_name; a bad one fails them (%s)" % [junk_ok])
+	var kinds := []
+	for id: String in ["pin_t", "live_t"]:
+		kinds.append(HandButtons.kind_of(d.call(id)))
+		kinds.append(HandButtons.plan(HandButtons.LEFT, kinds[-1], false, true))   # a creature in reach too
+	var hu := HandUse.new()
+	var it := ItemRef.on_player(70, 1, 0, -1, Snapshot.CARRIED_WIELDED, Vector3i.ZERO)
+	var presses := [HandUse.on_press(1, IdTables.ARM_ARMS), HandUse.on_press(1, IdTables.ARM_LIVE), HandUse.on_press(2)]
+	hu.start(HandButtons.LEFT, it, 1000, true)
+	var tap := [hu.arming, hu.tick(1100, false, 450)]   # let go early: main shows "Hold to arm", sends nothing
+	hu.start(HandButtons.LEFT, it, 2000, true)
+	var held := [hu.tick(2300, true, 450), hu.arming, hu.tick(2450, true, 450)]   # held: arms
+	hu.start(HandButtons.LEFT, it, 3000)
+	var plain := hu.arming
+	_check.call(kinds == ["arm", "item", "throw", "item"] and presses == ["arm", "throw", "wait"]
+			and tap == [true, "click"] and held == ["", true, "menu"] and not plain,
+			"explosives: a press on one waits for the hold (a click never arms), an armed one throws, before a strike (%s %s %s %s)"
+			% [kinds, presses, tap, held])
+	var tips := []
+	for id: String in ["apple_t", "pill_t", "lamp_t", "pin_t", "live_t", "knife_t", "odd_t", "bottle_t"]:
+		tips.append(HandTip.text(d.call(id), d.call(id) if id in ["apple_t", "pill_t"] else null, true))
+	tips.append(HandTip.text(d.call("bottle_t"), d.call("water_t"), true))
+	tips.append(HandTip.text(null, null, true))
+	var quiet := []
+	for id: String in ["apple_t", "lamp_t", "pin_t", "live_t"]:
+		quiet.append(HandTip.text(d.call(id), d.call(id) if id == "apple_t" else null, false))
+	_check.call(tips == ["Click: eat", "Click: take · Hold: other uses", "Click: turn on", "Hold to arm", "Click: throw", "",
+			"Click: zap · Hold: other uses", "", "Click: drink", ""] and quiet == ["", "", "Hold to arm", "Click: throw"],
+			"hand tip: what a click and a hold do, CDDA's words: food, a light, an unarmed and an armed explosive; none for a weapon; key help off: explosives only (%s %s)"
+			% [tips, quiet])
+	# The tip and the click agree: a tip shows exactly when the click is click-to-use (HandButtons.plan "item").
+	var agree := true
+	for id: String in ["apple_t", "pill_t", "lamp_t", "pin_t", "live_t", "knife_t", "odd_t", "bottle_t"]:
+		var k := HandButtons.kind_of(d.call(id))
+		agree = agree and (HandButtons.plan(HandButtons.LEFT, k, false, false) == "item") == (HandTip.text(d.call(id), null, true) != "")
+	_check.call(agree, "hand tip: shown exactly for what a click uses (the same data as the click)")
+	# HandsPanel: under the hand's row for TIP_MS, fading TIP_FADE_MS, then gone; restarted by a new one; "" hides it.
+	var hp := HandsPanel.new()
+	var clock := [10000]
+	hp.clock = func() -> int: return clock[0]
+	hp.show_tip("main", "Click: turn on")
+	var shown := [hp.tip_text("main"), hp.tip_text("off")]
+	var lbl: Label = hp._tip_label("main")
+	hp.tick_tips(12999)
+	var whole := is_equal_approx(lbl.modulate.a, 1.0) and hp.tip_text("main") != ""
+	hp.tick_tips(13250)
+	var fading := lbl.modulate.a > 0.4 and lbl.modulate.a < 0.6 and hp.tip_text("main") != ""
+	hp.tick_tips(13500)
+	var gone := hp.tip_text("main") == "" and not lbl.visible
+	clock[0] = 20000
+	hp.show_tip("off", "Hold to arm")
+	clock[0] = 22000
+	hp.show_tip("off", "Click: throw")
+	hp.tick_tips(24500)
+	var restarted := hp.tip_text("off") == "Click: throw"
+	hp.show_tip("off", "")
+	var hidden := hp.tip_text("off") == ""
+	hp.show_tip("main", "x".repeat(100) + "\nmore")
+	var capped := hp.tip_text("main").length() <= HandsPanel.TIP_CHARS and not hp.tip_text("main").contains("\n")
+	var right_row := hp._tip_label("main").name == "Tip1"
+	hp.left_handed = true
+	var left_row := hp._tip_label("main").name == "Tip0"
+	hp.free()
+	_check.call(shown == ["Click: turn on", ""] and whole and fading and gone and restarted and hidden and capped
+			and right_row and left_row,
+			"hand tip: HandsPanel shows it under the hand's row 3 s, fades, collapses; a new one restarts, \"\" hides; capped (%s)"
+			% [shown])
+	# The Tab strip's hand slot: its tooltip is the tip, a blocked hand's reason first.
+	var acts := ItemActions.new()
+	root.add_child(acts)
+	var hs := Hands.new(world, acts)
+	root.add_child(hs)
+	var view := InspectView.new(hs, acts)
+	view.tip_of = func(h: String) -> String: return "Click: eat" if h == "main" else "Hold to arm"
+	view._hand_why["off"] = "Your rifle needs both hands."
+	var main_slot: Control = view._hand_ui({"key": "main", "rows": []}, "right")
+	var off_slot: Control = view._hand_ui({"key": "off", "rows": []}, "left")
+	var key: Array = view._view_key()
+	var strip := [main_slot.tooltip_text, off_slot.tooltip_text, key.slice(-2)]
+	main_slot.free()
+	off_slot.free()
+	view.free()
+	hs.free()
+	acts.free()
+	_check.call(strip == ["Click: eat", "Your rifle needs both hands.\nHold to arm", ["Click: eat", "Hold to arm"]],
+			"hand tip: the Tab strip's hand slot shows it as its tooltip, a blocked hand's reason first; the strip redraws on a change (%s)"
+			% [strip])
+
+
+func _test_use_hold(root: Node) -> void:
+	var path := preload("res://tests/test_dir.gd").path("use_hold.cfg")
+	var got := []
+	for v: String in ["700", "100", "5000", "\"x\"", "1.5", "true", "-450", ""]:
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		f.store_string("[controls]\n" + ("use_hold_ms=%s\n" % v if v != "" else "context_menu=0\n"))
+		f.close()
+		var hs := HudSettings.new()
+		var why := hs.load_file(path)
+		got.append(hs.get("use_hold_ms") if why == "" else why)
+	var saved := HudSettings.new()
+	saved.set("use_hold_ms", 9000)   # out of range in memory: saved clamped
+	saved.save_file(path)
+	var back := HudSettings.new()
+	back.load_file(path)
+	_check.call(got == [700, 300, 1500, 450, 450, 450, 300, 450] and back.get("use_hold_ms") == 1500,
+			"use hold: [controls] use_hold_ms clamped to 300..1500, junk and missing the default 450 (%s; saved %s)"
+			% [got, back.get("use_hold_ms")])
+	var menu := KeyMenu.new()
+	var hs2 := HudSettings.new()
+	menu.add_hud_settings(hs2, path)
+	var row: Variant = menu.get("use_hold_slider")
+	var set_ok := false
+	if row is HSlider:
+		(row as HSlider).value = 800.0
+		(row as HSlider).value_changed.emit(800.0)   # a slider outside the tree doesn't emit it itself
+		var again := HudSettings.new()
+		again.load_file(path)
+		set_ok = hs2.get("use_hold_ms") == 800 and again.get("use_hold_ms") == 800
+	menu.free()
+	_check.call(set_ok, "use hold: the Options page's Controls row sets and saves it (%s)" % [row])
+	var ring: Variant = ClassDB.instantiate("Control") if not ResourceLoader.exists("res://scripts/ui/hold_ring.gd") \
+			else load("res://scripts/ui/hold_ring.gd").new()
+	root.add_child(ring)
+	var seen := []
+	if ring.has_method("show_hold"):
+		for ms: int in [100, 300, 450, 600]:
+			ring.show_hold(ms, 450)
+			seen.append([ring.visible, snappedf(ring.progress, 0.01)])
+		ring.hide_hold()
+		seen.append([ring.visible, ring.progress])
+	ring.free()
+	_check.call(seen == [[false, 0.0], [true, 0.5], [true, 1.0], [true, 1.0], [false, 0.0]],
+			"use hold: the ring shows after 150 ms, fills to the hold time, hides on release (%s)" % [seen])
+
+
 ## The off hand's gun on the flat screen (main.gd's off_viewmodel): drawn on the other side from the main hand's,
 ## from Snapshot.player_offhand_gun with the same shape rules, junk drawing nothing; and which gun kicks: the player's
 ## projectile event names it (`amount` 1 main, 2 off: HitFeedback.gun_fired), anything else kicks nothing.
@@ -2171,6 +2656,45 @@ static func _strings(n: int) -> Array:
 
 
 ## Stands in for CddaSim with queue_action_at: keeps what reached it.
+## A backend with use_item (ItemActions.use) and consume_item: records each call; `queued` is its queue's length.
+class UseBackend extends RefCounted:
+	var calls: Array = []
+	var queued := 0
+
+	func use_item(uid: float, type: float, tag := 0, method := "") -> bool:
+		calls.append([uid, type, tag] if method == "" else [uid, type, tag, method])
+		return true
+
+	func consume_item(uid: float, type: float, tag := 0, _part := "") -> bool:
+		calls.append([uid, type, tag])
+		return true
+
+	func queued_actions() -> int:
+		return queued
+
+	func throw_item(uid: float, _type: float, _pos: Vector3i) -> bool:
+		calls.append(["throw", uid])
+		return true
+
+
+## A LiveSession with no game running (its sim gone).
+class NoSimBackend extends RefCounted:
+	func sim() -> RefCounted:
+		return null
+
+	func use_item(_uid: float, _type: float, _tag := 0, _method := "") -> bool:
+		return false
+
+
+## A stand-in for CddaSim's queue_item_action (LiveSession.use_item): records what it is given.
+class UseSim extends RefCounted:
+	var sent: Array = []
+
+	func queue_item_action(d: Dictionary) -> bool:
+		sent.append(d)
+		return true
+
+
 class AtSim extends RefCounted:
 	var sent: Array = []
 

@@ -129,6 +129,8 @@ func _run() -> void:
 		await _gun_modes_live()
 	if _live.state == "running":
 		await _hand_tool_live()
+	if _live.state == "running":
+		await _hand_use_live()
 	var all := not "--hands-only" in OS.get_cmdline_user_args()   # a real-screen run of the mouse hands alone
 	if all and _live.state == "running":
 		await _reach_live()
@@ -140,6 +142,8 @@ func _run() -> void:
 		await _explosion_live()
 	if all and _live.state == "running":
 		await _pain_live()
+	if _live.state == "running":
+		await _hand_arm_live()   # last: the thrown grenade goes off a few turns later
 	if _live.state != "running":
 		_check(false, "the game kept running (%s %s)" % [_live.state, _live.error])
 	await _stop()
@@ -986,11 +990,27 @@ func _hand_tool_live() -> void:
 	await _face(place, 0.5)
 	await _until(_in_loop, ASK_TIMEOUT_MS, false)
 	var plan: Array = _main._hand_plan(HandButtons.RIGHT)
+	# click-to-use (2026-12-21): a lighter isn't a weapon and has a use, so its click is CDDA's firestarter, whose
+	# "Light where?" is answered with the fireplace under the crosshair (HandUse): never shown
+	var why := [""]
+	var on_refused := func(_it: ItemRef, op: String, reason: String) -> void:
+		if op == "use":
+			why[0] = reason
+	_main.item_actions.refused.connect(on_refused)
+	var dir_shown := [false]
+	var watch := func() -> void:
+		dir_shown[0] = dir_shown[0] or (_main.request_ui.is_showing() and _live.request.get("kind", "") == "direction")
+	process_frame.connect(watch)
 	await _mouse(MOUSE_BUTTON_RIGHT, true)
 	await _mouse(MOUSE_BUTTON_RIGHT, false)
-	var asked := await _until(_main.request_ui.is_showing, ASK_TIMEOUT_MS, false)
+	var lit := func() -> bool: return _fields_on(place).any(func(f: String) -> bool: return f.begins_with("fd_fire"))
+	var asked := await _until(func() -> bool: return lit.call() or why[0] != "" or _main.request_ui.is_showing(),
+			OP_TIMEOUT_MS, false)
+	process_frame.disconnect(watch)
+	_main.item_actions.refused.disconnect(on_refused)
 	var what := "%s %s" % [_live.request.get("kind", ""), CddaText.plain(str(_live.request.get("title", ""))
-			+ " " + str(_live.request.get("text", ""))).strip_edges().left(80)]
+			+ " " + str(_live.request.get("text", ""))).strip_edges().left(80)] if _main.request_ui.is_showing() \
+			else "fire %s, refused [%s]" % [lit.call(), why[0]]
 	await _shot("hand_tool")
 	var mode := Input.mouse_mode
 	for i in 3:   # back out of CDDA's prompt (and any it chains)
@@ -1000,13 +1020,131 @@ func _hand_tool_live() -> void:
 		await _until(func() -> bool: return not _main.request_ui.is_showing(), 3000, false)
 	var back := await _until(_in_loop, ASK_TIMEOUT_MS, false)
 	var real := DisplayServer.get_name() != "headless"
-	_check(plan == ["use", HandButtons.USE_ACTION, place] and asked and back
-			and (not real or mode == Input.MOUSE_MODE_VISIBLE),
-			("hands: a lighter in the main hand at the lit fireplace: an RMB click asks CDDA's examine there (%s), "
-			+ "which answers with its own menu (%s: %s), Esc backs out (%s); mouse mode %d") % [plan, asked, what, back,
-			mode])
+	var showed := what.begins_with("menu") or what.begins_with("popup") or what.begins_with("key")
+	_check(plan.size() == 3 and plan[0] == "item" and plan[2] is ItemRef and asked and back and not dir_shown[0]
+			and (not real or not showed or mode == Input.MOUSE_MODE_VISIBLE),
+			("hands: a lighter in the main hand at the fireplace: an RMB click is CDDA's firestarter (%s), its "
+			+ "direction answered with the fireplace, not shown (%s); it lights it, says why not, or asks more (%s: %s); "
+			+ "back (%s); mouse mode %d") % [plan[0] if not plan.is_empty() else "", not dir_shown[0], asked, what,
+			back, mode])
 	if await _teleport(me0):
 		await _face(back0, CHEST_M)
+
+
+## Click-to-use (user, 2026-12-21; HandUse): a flashlight in the main hand, its button clicked: CDDA's own use
+## switches it on (the snapshot's wielded type), or refuses with its reason (a spawned one may have no batteries).
+## A mirror (two CDDA uses): its button held past HudSettings.use_hold_ms shows the ring, then CDDA's "What to do
+## with your mirror?" menu (Esc backs out); never an attack or a grab.
+func _hand_use_live() -> void:
+	var me0: Vector3i = _main.world.snapshot.player_pos
+	var lamp := _cp.tables.index_of("itype", "flashlight")
+	var lamp_on := _cp.tables.index_of("itype", "flashlight_on")
+	var mirror := _cp.tables.index_of("itype", "mirror")
+	if lamp < 0 or mirror < 0:
+		print("  (click-to-use not tried: no flashlight or mirror type)")
+		return
+	_check(await _op_id(_live.range_spawn_item(lamp, 1, me0), "Spawn flashlight") == "", "a flashlight at the feet")
+	if not await _wield("flashlight", "flashlight"):
+		return
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var why := [""]
+	var on_refused := func(_it: ItemRef, op: String, reason: String) -> void:
+		if op == "use":
+			why[0] = reason
+	_main.item_actions.refused.connect(on_refused)
+	var plan: Array = _main._hand_plan(HandButtons.RIGHT)
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	var switched := func() -> bool:
+		return _main.world.snapshot != null and _main.world.snapshot.player_wielded == lamp_on
+	var went := await _until(func() -> bool: return switched.call() or why[0] != "", OP_TIMEOUT_MS, false)
+	_check(plan.size() == 3 and plan[0] == "item" and went and (switched.call() or why[0].contains("charge")),
+			"hands: a flashlight's click is CDDA's use: switched on, or its reason (%s; %s, [%s])"
+			% [plan[0] if not plan.is_empty() else "", "on" if switched.call() else "off", why[0]])
+	_main.item_actions.refused.disconnect(on_refused)
+	_check(await _op_id(_live.range_spawn_item(mirror, 1, me0), "Spawn mirror") == "", "a mirror at the feet")
+	if not await _wield("mirror", "mirror"):
+		return
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var hold: int = _main.hud_settings.use_hold_ms
+	var t0 := Time.get_ticks_msec()
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	await create_timer(hold * 0.6 / 1000.0).timeout
+	var ring_mid: bool = _main.hold_ring.visible and _main.hold_ring.progress > 0.0 and _main.hold_ring.progress < 1.0
+	var menu := func() -> bool: return _main.request_ui.is_showing() and _live.request.get("kind", "") == "menu"
+	var asked := await _until(menu, OP_TIMEOUT_MS, false)
+	var took := Time.get_ticks_msec() - t0
+	var title := CddaText.plain(str(_live.request.get("title", "")) + " " + str(_live.request.get("text", ""))).left(80)
+	await _shot("hand_use_menu")
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	for i in 3:
+		if not _main.request_ui.is_showing():
+			break
+		root.push_input(_esc_key())
+		await _until(func() -> bool: return not _main.request_ui.is_showing(), 3000, false)
+	var back := await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	_check(ring_mid and asked and took >= hold and title.to_lower().contains("mirror") and back
+			and not _main.hold_ring.visible,
+			"hands: a mirror's button held %d ms: the ring fills (%s), then CDDA's menu of its uses (%s after %d ms: %s), Esc backs out (%s)"
+			% [hold, ring_mid, asked, took, title, back])
+
+
+## Explosives (user, 2026-12-28): a grenade in the main hand. Its tip is "Hold to arm"; a click arms nothing (still
+## a grenade, no op sent, the hint by the crosshair); the button held past use_hold_ms arms it (CDDA's "Pull pin":
+## the wielded type is grenade_act) and its tip turns to "Click: throw"; a click then throws it at the square the
+## crosshair looks at, 4 ahead (a throw op; the hand empty after), or CDDA says why.
+func _hand_arm_live() -> void:
+	var g := _cp.tables.index_of("itype", "grenade")
+	var g_act := _cp.tables.index_of("itype", "grenade_act")
+	var def: IdTables.Def = _main.world.tables.def_at("itype", g) if g >= 0 else null
+	if g < 0 or g_act < 0 or def == null or def.arm != IdTables.ARM_ARMS:
+		_check(false, "explosives: the tables mark a grenade as one that arms (%d %d %s)" % [g, g_act, def.arm if def else -1])
+		return
+	var me0: Vector3i = _main.world.snapshot.player_pos
+	_check(await _op_id(_live.range_spawn_item(g, 1, me0), "Spawn grenade") == "", "a grenade at the feet")
+	if not await _wield("grenade", "grenade"):
+		return
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	var wielded := func() -> int: return _main.world.snapshot.player_wielded if _main.world.snapshot != null else -1
+	var it: ItemRef = _main.hud_data.held.get("main")
+	var tip0: String = _main.hand_tip("main")
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	await create_timer(0.6).timeout
+	var flash: String = _main.grab._flash
+	var clicked: bool = wielded.call() == g and it != null and _main.item_actions.pending(it.uid) == "" \
+			and flash.begins_with(HandTip.ARM)
+	var hold: int = _main.hud_settings.use_hold_ms
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	await create_timer(hold * 0.6 / 1000.0).timeout
+	var ring_mid: bool = _main.hold_ring.visible and _main.hold_ring.progress > 0.0
+	await create_timer(hold * 0.9 / 1000.0).timeout
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	var armed: bool = await _until(func() -> bool: return wielded.call() == g_act, OP_TIMEOUT_MS, false)
+	await process_frame
+	var tip1: String = _main.hands_panel.tip_text("main")
+	_check(tip0 == HandTip.ARM and clicked and ring_mid and armed and tip1 == HandTip.THROW,
+			"hands: a grenade's click doesn't arm it (%s, \"%s\"); held %d ms the ring fills (%s) and it arms (%s); tips \"%s\" then \"%s\""
+			% [clicked, flash, hold, ring_mid, armed, tip0, tip1])
+	if not armed:
+		return
+	await _until(_in_loop, ASK_TIMEOUT_MS, false)
+	await _face(_ahead(4, 0), 0.0)
+	var why := [""]
+	var on_refused := func(_i: ItemRef, op: String, reason: String) -> void:
+		if op == "throw":
+			why[0] = reason
+	_main.item_actions.refused.connect(on_refused)
+	var live_it: Variant = _main.hud_data.held.get("main")
+	await _mouse(MOUSE_BUTTON_RIGHT, true)
+	var sent: String = _main.item_actions.pending((live_it as ItemRef).uid) if live_it is ItemRef else ""
+	await _mouse(MOUSE_BUTTON_RIGHT, false)
+	var gone := func() -> bool: return wielded.call() != g_act
+	var went: bool = await _until(func() -> bool: return gone.call() or why[0] != "", OP_TIMEOUT_MS, false)
+	_main.item_actions.refused.disconnect(on_refused)
+	_check((sent == "throw" or gone.call()) and went,
+			"hands: the armed grenade's click throws it at the crosshair (op %s; %s [%s])"
+			% [sent, "thrown" if gone.call() else "still held", why[0]])
 
 
 ## The mouse button `idx` pressed or let go at the screen centre the way a real mouse's goes: through Input (the

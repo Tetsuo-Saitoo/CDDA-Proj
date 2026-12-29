@@ -587,6 +587,8 @@ bool CddaSim::queue_item_action( const Dictionary &d )
         a.op = fp3d::item_op::mod_remove;
     } else if( op == "gun_mode" ) {
         a.op = fp3d::item_op::gun_mode;
+    } else if( op == "use" ) {
+        a.op = fp3d::item_op::use;
     } else {
         return false;
     }
@@ -601,6 +603,18 @@ bool CddaSim::queue_item_action( const Dictionary &d )
             return false;
         }
         a.mode = to_std( mode );
+    }
+    // use: optionally "menu" or one of the item's use ids; only use has it. The sim checks its letters again and
+    // the id against the item's own uses.
+    if( !field( d, "method", Variant::STRING, v ) || ( d.has( "method" ) && a.op != fp3d::item_op::use ) ) {
+        return false;
+    }
+    if( d.has( "method" ) ) {
+        const String method = v;
+        if( method.length() > static_cast<int64_t>( fp3d::max_use_method_bytes ) ) {
+            return false;
+        }
+        a.method = to_std( method );
     }
     // cook: the recipe (required) and the batch (1 if left out); only cook has them. The sim checks them again.
     if( !field( d, "recipe", Variant::STRING, v ) || d.has( "recipe" ) != ( a.op == fp3d::item_op::cook ) ) {
